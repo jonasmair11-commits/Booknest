@@ -38,7 +38,7 @@ public class ShelfTest {
         ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
         a=controller.get();
         snap("start");
-        a.newTitle();a.name.setText("Frieren");a.author.setText("Kanehito Yamada");a.volumes.setText("1-4, 3, 6");a.nextVolume();
+        a.getPreferences(0).edit().putBoolean("autoLookup",false).apply();a.newTitle();a.name.setText("Frieren");a.author.setText("Kanehito Yamada");a.volumes.setText("1-4, 3, 6");a.nextVolume();
         assertEquals("1–4, 6–7",a.volumes.getText().toString());
         snap("form");a.save();
         assertEquals("1 title  ·  6 copies",Shelf.stats(a.db.all()));

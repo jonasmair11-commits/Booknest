@@ -34,7 +34,7 @@ public class MainActivity extends Activity {
     EditText query,name,author,volumes,isbn,synopsis;
     Catalog catalog;
     LookupPanel lookupPanel;
-    TextView noMatch,helper,volLabel,removeCover;
+    TextView noMatch,online,helper,volLabel,removeCover;
     View volBlock;
     Art.Cover thumb;
     ScrollView form;
@@ -215,7 +215,7 @@ public class MainActivity extends Activity {
         add(summary,button("Add title",true,R.drawable.plus,this::newTitle),WRAP_CONTENT,WRAP_CONTENT,0);
         add(body,summary,MATCH_PARENT,WRAP_CONTENT,16);
         LinearLayout find=row();
-        query=field("Search title, author or ISBN",search,160);
+        query=field("Search my shelf",search,160);
         query.setInputType(InputType.TYPE_CLASS_TEXT);query.setTextSize(15);
         query.setCompoundDrawablesRelativeWithIntrinsicBounds(icon(R.drawable.search,MUTED),null,null,null);
         query.setCompoundDrawablePadding(dp(8));query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -224,8 +224,13 @@ public class MainActivity extends Activity {
         add(find,action(R.drawable.sort,"Sort shelf",this::sortMenu),48,48,0);
         add(body,find,MATCH_PARENT,WRAP_CONTENT,17);
         add(body,options(new String[]{"All","Manga","Books"},filter,i->{filter=i;refresh();hideKeyboard();}),MATCH_PARENT,WRAP_CONTENT,11);
-        noMatch=caption("No matches. Try another search or filter.");noMatch.setGravity(Gravity.CENTER);
+        noMatch=caption("No matches on your shelf.");noMatch.setGravity(Gravity.CENTER);
         add(body,noMatch,MATCH_PARENT,WRAP_CONTENT,20);
+        online=button("Find manga online",false,R.drawable.search,()->{
+            Title t=new Title();t.name=search.trim();t.volumes=filter==2?"":"1";
+            edit(t,null);lookupPanel.explicit();
+        });
+        add(body,online,MATCH_PARENT,WRAP_CONTENT,10);
         grid=new GridView(this);
         grid.setNumColumns(Math.max(2,getResources().getConfiguration().screenWidthDp/174));
         grid.setHorizontalSpacing(dp(16));grid.setVerticalSpacing(dp(23));grid.setVerticalScrollBarEnabled(false);
@@ -248,6 +253,8 @@ public class MainActivity extends Activity {
         if(sort==2)shown.sort((a,b)->a.author.compareToIgnoreCase(b.author));
         if(sort==3)shown.sort((a,b)->Integer.compare(a.status==1?-1:a.status,b.status==1?-1:b.status));
         noMatch.setVisibility(shown.isEmpty()?View.VISIBLE:View.GONE);
+        online.setText(filter==2?"Find books online":"Find manga online");
+        online.setVisibility(shown.isEmpty()&&!q.isEmpty()?View.VISIBLE:View.GONE);
         ((Cards)grid.getAdapter()).notifyDataSetChanged();grid.setSelection(0);
     }
     Bitmap bitmap(byte[] data){return data==null?null:BitmapFactory.decodeByteArray(data,0,data.length);}
@@ -310,7 +317,11 @@ public class MainActivity extends Activity {
         form=new ScrollView(this);form.setVerticalScrollBarEnabled(false);
         LinearLayout fields=column();fields.setPadding(0,0,0,dp(34));
         form.addView(fields);add(body,form,MATCH_PARENT,0,0);
-        add(fields,options(new String[]{"Manga","Book"},manga?0:1,i->{manga=i==0;volBlock.setVisibility(manga?View.VISIBLE:View.GONE);}),MATCH_PARENT,WRAP_CONTENT,12);
+        add(fields,options(new String[]{"Manga","Book"},manga?0:1,i->{
+            if(manga==(i==0))return;
+            manga=i==0;volBlock.setVisibility(manga?View.VISIBLE:View.GONE);
+            lookupPanel.changed();
+        }),MATCH_PARENT,WRAP_CONTENT,12);
         LinearLayout media=row();thumb=new Cover(this);
         thumb.setContentDescription("Select a cover photo");thumb.setOnClickListener(v->pickPhoto(PICK_COVER));
         add(media,thumb,88,124,0);gap(media,18);
@@ -326,7 +337,7 @@ public class MainActivity extends Activity {
         name.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         name.setOnEditorActionListener((v,k,e)->{lookupPanel.explicit();return true;});
         add(titleRow,name,0,WRAP_CONTENT,0);gap(titleRow,4);
-        add(titleRow,action(R.drawable.search,"Search for book details",()->lookupPanel.explicit()),48,48,0);
+        add(titleRow,action(R.drawable.search,"Search for title details",()->lookupPanel.explicit()),48,48,0);
         add(fields,titleRow,MATCH_PARENT,WRAP_CONTENT,6);
         LinearLayout matches=column();add(fields,matches,MATCH_PARENT,WRAP_CONTENT,7);
         lookupPanel=new LookupPanel(this,matches);
@@ -352,7 +363,7 @@ public class MainActivity extends Activity {
         add(codes,isbn,0,WRAP_CONTENT,0);gap(codes,8);
         add(codes,button("Scan",false,R.drawable.scan,this::scanMenu),WRAP_CONTENT,WRAP_CONTENT,0);
         add(fields,codes,MATCH_PARENT,WRAP_CONTENT,6);
-        helper=caption("Search by ISBN for a specific edition.");
+        helper=caption("Use an ISBN for a specific printed volume or edition.");
         add(fields,helper,MATCH_PARENT,WRAP_CONTENT,8);
         add(fields,button("Look up ISBN",false,R.drawable.search,this::lookup),MATCH_PARENT,WRAP_CONTENT,10);
         label(fields,"Description");
@@ -474,7 +485,7 @@ public class MainActivity extends Activity {
         LinearLayout box=column();box.setPadding(dp(22),dp(10),dp(22),0);
         Switch enabled=new Switch(this);enabled.setText("Automatic title search");enabled.setChecked(autoLookup());
         add(box,enabled,MATCH_PARENT,52,0);
-        add(box,caption("Searches send the title or ISBN to Open Library, then to Google Books if needed. Switch off to search only when you tap the search icon."),MATCH_PARENT,WRAP_CONTENT,4);
+        add(box,caption("Manga titles go to MangaDex first. Other titles, ISBNs and unmatched manga use Open Library and Google Books. Switch off for manual searches only."),MATCH_PARENT,WRAP_CONTENT,4);
         label(box,"Google Books API key (optional)");
         EditText key=field("Use shared quota","",220);
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -532,7 +543,7 @@ public class MainActivity extends Activity {
                     .addCategory(Intent.CATEGORY_OPENABLE),BACKUP);
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
-            else dialog("Booknest 1.1").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.2").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner s=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){
                         message("ZXing",s.useDelimiter("\\A").next());

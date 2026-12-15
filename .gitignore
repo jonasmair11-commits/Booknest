@@ -6,3 +6,7 @@ local.properties
 *.jks
 *.keystore
 *.apk
+*.p12
+**/sign/
+**/private/
+*signing-backup*.zip

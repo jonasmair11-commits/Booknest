@@ -192,7 +192,7 @@ public class CatalogTest {
             }
             return fixtures(url,max);
         });
-        a.newTitle();a.name.setText("The Hob");idle(300);a.name.setText("The Hobbit");idle(500);
+        a.filter=2;a.newTitle();a.name.setText("The Hob");idle(300);a.name.setText("The Hobbit");idle(500);
         assertEquals(0,calls.get());idle(300);
         until(()->find(a.root,"Charles Dixon")!=null);
         assertEquals("",MainActivity.value(a.author));assertEquals(1,calls.get());
@@ -220,7 +220,7 @@ public class CatalogTest {
             if(url.contains("title=the+hobbit"))return bytes("{docs:["+hobbit+"]}");
             return fixtures(url,max);
         });
-        a.newTitle();a.name.setText("Wrong");idle(800);assertTrue(sent.await(3,TimeUnit.SECONDS));
+        a.filter=2;a.newTitle();a.name.setText("Wrong");idle(800);assertTrue(sent.await(3,TimeUnit.SECONDS));
         a.name.setText("the hobbit");release.countDown();idle(800);
         until(()->a.code().equals("9780618968633"));
         assertEquals("The Hobbit",MainActivity.value(a.name));assertNotNull(a.image);

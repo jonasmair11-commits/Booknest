@@ -29,7 +29,8 @@ final class LookupPanel {
     }
     private String valueTitle(){return value(a.name);}
     private void hint(){
-        status(a.autoLookup()?"Auto lookup · Open Library, then Google Books":"Tap search to look up this title.");
+        String source=a.manga?"MangaDex series search":"Open Library, then Google Books";
+        status(a.autoLookup()?"Auto lookup · "+source:"Tap search to look up this title.");
     }
     private void status(String msg){
         panel.removeAllViews();
@@ -72,10 +73,11 @@ final class LookupPanel {
     private void start(String query,boolean isbn){
         stop();
         int token=generation;
-        status(isbn?"Looking up ISBN…":"Searching for titles…");
+        boolean series=a.manga&&!isbn;
+        status(isbn?"Looking up ISBN…":series?"Searching for manga series…":"Searching for titles…");
         job=WORKERS.submit(()->{
             try{
-                Catalog.Results results=a.catalog.search(query,isbn);
+                Catalog.Results results=series?a.catalog.searchManga(query):a.catalog.search(query,isbn);
                 main.post(()->{if(current(token))show(results,isbn);});
             }catch(CancellationException ignored){}
             catch(RuntimeException failure){main.post(()->{if(current(token))unavailable(false);});}
@@ -94,7 +96,7 @@ final class LookupPanel {
             else status("No close matches. Try another spelling or add the details yourself.");
             return;
         }
-        if(results.certain()&&(isbn||blankDetails())){
+        if(results.certain()&&(isbn||!a.manga||results.books.get(0).series)&&(isbn||blankDetails())){
             choose(results.books.get(0),!isbn);return;
         }
         if(a.name.hasFocus())scrollHere();
@@ -106,7 +108,7 @@ final class LookupPanel {
         int total=results.books.size(),count=expanded?total:Math.min(3,total);
         panel.removeAllViews();
         LinearLayout header=a.row();
-        a.add(header,a.text(total==1?"Is this your book?":"Choose a match",15,GREEN,HEAD),0,WRAP_CONTENT,0);
+        a.add(header,a.text(total==1?(results.books.get(0).series?"Is this your series?":"Is this your edition?"):"Choose a match",15,GREEN,HEAD),0,WRAP_CONTENT,0);
         TextView dismiss=a.button("Dismiss",false,0,()->{stop();hint();});
         a.touch(dismiss,0,12,0,()->{stop();hint();});
         a.add(header,dismiss,WRAP_CONTENT,WRAP_CONTENT,0);
@@ -123,6 +125,10 @@ final class LookupPanel {
             TextView title=a.text(book.title,16,INK,HEAD);
             title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
             a.add(info,title,MATCH_PARENT,WRAP_CONTENT,0);
+            if(!book.alternate.isEmpty()){
+                TextView alt=a.caption(book.alternate);alt.setTextSize(12);alt.setSingleLine();alt.setEllipsize(TextUtils.TruncateAt.END);
+                a.add(info,alt,MATCH_PARENT,WRAP_CONTENT,2);
+            }
             TextView author=a.caption(book.byline());author.setMaxLines(2);author.setEllipsize(TextUtils.TruncateAt.END);
             a.add(info,author,MATCH_PARENT,WRAP_CONTENT,3);
             String line=book.source()+(book.detail.isEmpty()?"":" · "+book.detail);
@@ -166,13 +172,14 @@ final class LookupPanel {
     }
     private void confirm(Catalog.Book book,boolean auto){
         boolean conflict=(!value(a.author).isEmpty()&&!value(a.author).equals(book.author))
-            ||(!a.code().isEmpty()&&!Catalog.equivalent(a.code(),book.isbn))
+            ||(!book.series&&!a.code().isEmpty()&&!Catalog.equivalent(a.code(),book.isbn))
             ||(!value(a.synopsis).isEmpty()&&!value(a.synopsis).equals(book.description))
             ||(a.image!=null&&!Arrays.equals(a.image,book.image));
         if(!auto&&conflict){
             hint();
             a.dialog("Replace book details?").setMessage(book.title+"\n"+book.byline()+
-                "\n\nReplace author, cover, ISBN and description with the selected record? Unavailable fields will be cleared. Volumes and reading status stay the same.")
+                (book.series?"\n\nReplace author, cover and description? Your ISBN, volumes and reading status stay the same.":
+                "\n\nReplace author, cover, ISBN and description with the selected record? Unavailable fields will be cleared. Volumes and reading status stay the same."))
                 .setNegativeButton("Cancel",null).setPositiveButton("Replace",(d,i)->apply(book,false)).show();
         }else apply(book,auto);
     }
@@ -182,11 +189,13 @@ final class LookupPanel {
             if(!auto||!valueTitle().equals(book.title)){
                 a.name.setText(book.title);a.name.setSelection(a.name.length());
             }
-            a.author.setText(book.author);a.isbn.setText(book.isbn);a.synopsis.setText(book.description);
+            a.author.setText(book.author);
+            if(!book.series)a.isbn.setText(book.isbn);
+            a.synopsis.setText(book.description);
             a.image=book.image;a.updateCover();
             automatic=auto?book:null;
         }finally{filling=false;}
-        status(book.source()+(book.missing()?" · Some fields unavailable. Review before saving.":" · Details filled. Review before saving."));
+        status(book.series?"MangaDex · Series selected. Check volumes owned.":book.source()+(book.missing()?" · Some fields unavailable. Review before saving.":" · Details filled. Review before saving."));
         if(!auto)a.form.smoothScrollTo(0,0);
     }
 }

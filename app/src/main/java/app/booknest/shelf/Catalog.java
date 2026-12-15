@@ -17,12 +17,13 @@ final class Catalog {
     static final long DAY=86400000L;
     static class Book {
         String volumeId="",title="",author="",isbn="",description="",edition="",work="",detail="",coverUrl="";
-        boolean google;
+        boolean google,series;
+        String alternate="";
         double score;
         byte[] image;
-        String source(){return google?"Google Books":"Open Library";}
+        String source(){return series?"MangaDex":google?"Google Books":"Open Library";}
         String byline(){return author.isEmpty()?"Author unavailable":author;}
-        boolean missing(){return isbn.isEmpty()||author.isEmpty()||description.isEmpty()||image==null;}
+        boolean missing(){return (!series&&isbn.isEmpty())||author.isEmpty()||description.isEmpty()||image==null;}
     }
     static class Results {
         final ArrayList<Book> books=new ArrayList<>();
@@ -56,7 +57,7 @@ final class Catalog {
             if(url.startsWith(OPEN+"/"))throttle();
             HttpURLConnection conn=(HttpURLConnection)new URL(url).openConnection();
             conn.setConnectTimeout(4000);conn.setReadTimeout(5500);
-            conn.setRequestProperty("User-Agent","Booknest/1.1 (Android personal collection)");
+            conn.setRequestProperty("User-Agent","Booknest/1.2 (Android personal collection)");
             try{
                 int status=conn.getResponseCode();
                 if(status!=200)throw new HttpError(status);
@@ -76,7 +77,7 @@ final class Catalog {
     private final LookupCache cache;
     private final Transport network;
     private final String key;
-    private long googleBlocked,openBlocked;
+    private volatile long googleBlocked,openBlocked,mangaBlocked;
     Catalog(LookupCache cache,String key,Transport network){
         this.cache=cache;this.network=network;this.key=key;
     }
@@ -90,16 +91,17 @@ final class Catalog {
     private JSONObject json(String url)throws IOException{
         check();
         byte[] data=cache.read(url);
-        boolean google=url.startsWith(VOLUMES);
+        boolean google=url.startsWith(VOLUMES),manga=url.startsWith(Manga.API);
         boolean fresh=data==null;
         if(fresh){
-            if(SystemClock.elapsedRealtime()<(google?googleBlocked:openBlocked))throw new HttpError(429);
+            if(SystemClock.elapsedRealtime()<(manga?mangaBlocked:google?googleBlocked:openBlocked))throw new HttpError(429);
             // Cache keys are always credential-free. The optional key is used only for the Google request.
             String request=google&&!key.isEmpty()?url+(url.contains("?")?"&":"?")+"key="+encode(key):url;
             try{data=network.request(request,1600000);}
             catch(HttpError error){
                 if(error.code==429||error.code==403){
-                    if(google)googleBlocked=SystemClock.elapsedRealtime()+300000;
+                    if(manga)mangaBlocked=SystemClock.elapsedRealtime()+60000;
+                    else if(google)googleBlocked=SystemClock.elapsedRealtime()+300000;
                     else openBlocked=SystemClock.elapsedRealtime()+60000;
                 }
                 throw error;
@@ -109,14 +111,18 @@ final class Catalog {
             JSONObject response=new JSONObject(new String(data,StandardCharsets.UTF_8));
             if(response.has("error"))throw new IOException("Request failed");
             boolean empty=false;
-            if(url.startsWith(GOOGLE)){
+            if(manga){
+                if(!"ok".equals(response.optString("result"))||response.optJSONArray("data")==null)
+                    throw new IOException("Invalid manga response");
+                empty=response.optJSONArray("data").length()==0;
+            }else if(url.startsWith(GOOGLE)){
                 if(!response.has("totalItems")&&!response.has("items"))throw new IOException("Invalid volume response");
                 empty=response.optJSONArray("items")==null||response.optJSONArray("items").length()==0;
             }else if(url.startsWith(OPEN+"/search.json")){
                 if(response.optJSONArray("docs")==null)throw new IOException("Invalid search response");
                 empty=response.optJSONArray("docs").length()==0;
             }
-            if(fresh)cache.put(url,data,empty?DAY/4:(google||url.contains("search.json"))?7*DAY:30*DAY);
+            if(fresh)cache.put(url,data,empty?DAY/4:(manga||google||url.contains("search.json"))?7*DAY:30*DAY);
             return response;
         }catch(JSONException bad){throw new IOException("Unreadable metadata",bad);}
     }
@@ -213,7 +219,7 @@ final class Catalog {
         return OPEN+"/search.json?"+param+"="+encode(q)+"&limit="+(param.equals("q")?18:8)+"&fields="+FIELDS;
     }
     private static String googleUrl(String q){return GOOGLE+encode(q)+"&maxResults=8";}
-    private void collect(Results out,String url,String query,boolean byIsbn){
+    private void collect(Results out,String url,String query,boolean byIsbn,boolean printedManga){
         boolean google=url.startsWith(GOOGLE);
         try{
             JSONArray docs=json(url).optJSONArray(google?"items":"docs");
@@ -226,7 +232,7 @@ final class Catalog {
                 if(byIsbn){
                     if(google&&!equivalent(b.isbn,query))continue;
                     b.isbn=query;b.score=1;
-                }else b.score=TitleMatch.score(query,b.title);
+                }else b.score=printedManga?Manga.similarity(query,b.title):TitleMatch.score(query,b.title);
                 if(b.score>=.56)out.add(b);
             }
         }catch(IOException error){
@@ -240,19 +246,53 @@ final class Catalog {
         for(Book b:out.books)result=Math.max(result,b.score);
         return result;
     }
-    Results search(String input,boolean byIsbn){
-        Results out=new Results();
-        String query=byIsbn?input:TitleMatch.normalize(input);
-        if(query.isEmpty())return out;
-        collect(out,openUrl(byIsbn?"isbn":"title",query),query,byIsbn);
-        if(!byIsbn&&!out.failed&&best(out)<.97){
-            String broad=TitleMatch.broaden(query);
-            if(!broad.isEmpty())collect(out,openUrl("q",broad),query,false);
+    private void series(Results out,String term,String query){
+        try{
+            JSONArray data=json(Manga.url(term)).optJSONArray("data");
+            for(int i=0;i<data.length();i++){
+                check();
+                Book book=Manga.parse(data.optJSONObject(i),query);
+                if(book!=null)out.add(book);
+            }
+        }catch(IOException error){
+            out.failed=true;
+            if(error instanceof HttpError)out.limited=((HttpError)error).code==429;
         }
-        if(best(out)<.80)collect(out,googleUrl((byIsbn?"isbn:":"intitle:")+query),query,byIsbn);
+    }
+    Results searchManga(String input){
+        Results out=new Results();
+        String query=Manga.query(input);
+        if(query.isEmpty())return out;
+        series(out,query,query);
+        if(!out.failed&&best(out)<.78){
+            String shorter=Manga.shorter(query);
+            if(!shorter.isEmpty()&&!query.equals(shorter))series(out,shorter,query);
+        }
+        if(out.books.isEmpty()){
+            // Preserve printed editions if MangaDex is unreachable or has no close series.
+            Results print=search(query,false,true);
+            print.failed|=out.failed;print.limited|=out.limited;
+            return print;
+        }
+        return ranked(out);
+    }
+    private Results ranked(Results out){
         out.books.sort((a,b)->Double.compare(b.score,a.score));
         if(out.books.size()>8)out.books.subList(8,out.books.size()).clear();
         return out;
+    }
+    Results search(String input,boolean byIsbn){return search(input,byIsbn,false);}
+    private Results search(String input,boolean byIsbn,boolean printedManga){
+        Results out=new Results();
+        String query=byIsbn?input:TitleMatch.normalize(input);
+        if(query.isEmpty())return out;
+        collect(out,openUrl(byIsbn?"isbn":"title",query),query,byIsbn,printedManga);
+        if(!byIsbn&&!out.failed&&best(out)<.97){
+            String broad=TitleMatch.broaden(query);
+            if(!broad.isEmpty())collect(out,openUrl("q",broad),query,false,printedManga);
+        }
+        if(best(out)<.80)collect(out,googleUrl((byIsbn?"isbn:":"intitle:")+query),query,byIsbn,printedManga);
+        return ranked(out);
     }
 
     byte[] cover(Book book){
@@ -307,6 +347,10 @@ final class Catalog {
 
     Book complete(Book book){
         check();
+        if(book.series){
+            if(book.image==null)book.image=cover(book);
+            return book;
+        }
         if(book.google)googleDetails(book);else openDetails(book);
         if(book.image==null)book.image=cover(book);
         if(!book.google&&book.missing()){
@@ -314,7 +358,7 @@ final class Catalog {
             boolean known=!book.isbn.isEmpty();
             String q=known?"isbn:"+book.isbn:"intitle:"+book.title+" inauthor:"+book.author;
             Results extra=new Results();
-            collect(extra,googleUrl(q),known?book.isbn:book.title,known);
+            collect(extra,googleUrl(q),known?book.isbn:book.title,known,false);
             for(Book alt:extra.books){
                 if(!known&&(alt.score!=1||book.author.isEmpty()
                     ||!TitleMatch.normalize(book.author).equals(TitleMatch.normalize(alt.author))))continue;

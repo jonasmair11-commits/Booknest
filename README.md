@@ -1,20 +1,30 @@
 # Booknest for Android
 
-Booknest 1.1 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
+Booknest 1.2 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
 
-## Title lookup
+## Updating your Android app
+
+Ask Codex to build a signed update over the latest release. Download the new APK on your phone, open it and choose **Update**. Android keeps the existing shelf for a compatible upgrade. You can also save a separate collection backup through **⋮ → Save backup**. If Android reports a signing conflict, stop and check which build is installed. Uninstalling clears local data.
+
+## Manga lookup
+
+Choose **Add title → Manga** and type the series name. Booknest searches [MangaDex](https://mangadex.org) for series and alternate titles, including Japanese, romanized and English names. For example, “eminence in the shadows” matches *The Eminence in Shadow*. Compare the alternate title, creators, cover and publication year to distinguish adaptations and spin-offs. Enter the volumes you own and save. Series artwork can be from a later volume.
+
+The search box on **My shelf** filters saved titles locally. If there are no matches, tap **Find manga online** to search with that text. Type a title in the editor for automatic lookup. MangaDex results and covers are cached locally. When no series matches or the service is unreachable, Booknest tries the print catalogues. A series does not have a single ISBN. Use **Look up ISBN** for an individual edition.
+
+## Book and ISBN lookup
 
 1. Open **Add title**, select **Book** or **Manga**, and type a title. Booknest searches after a short pause. Tap the search icon to search immediately.
 2. One exact result fills a new, otherwise blank entry automatically. For close spellings, partial titles and multiple matches, compare covers, authors, publisher, year and ISBN, then tap a result. An explicit choice that conflicts with existing details asks before replacing them.
 3. Review the title, author, cover, ISBN and description. Some records lack one or more fields. Enter corrections before tapping **Save**. Use **Look up ISBN** if you need a specific edition. An ISBN refers to one edition, even on a manga series entry.
 
-Booknest searches [Open Library](https://openlibrary.org/dev/docs/api/search) first. It retries incomplete titles with prefixes and adjacent letter swaps and ranks candidates locally. It uses [Google Books](https://developers.google.com/books/docs/v1/using) for failed searches, missing or weak matches, and missing fields on the chosen record. For enrichment it requires matching ISBNs or an exact title and author if no ISBN is known. Search results and edition information depend on the catalogues.
+For books and ISBNs, Booknest searches [Open Library](https://openlibrary.org/dev/docs/api/search) first. It retries incomplete titles with prefixes and adjacent letter swaps and ranks candidates locally. It uses [Google Books](https://developers.google.com/books/docs/v1/using) for failed searches, missing or weak matches, and missing fields on the chosen record. For enrichment it requires matching ISBNs or an exact title and author if no ISBN is known. Search results and edition information depend on the catalogues.
 
 **Menu → Book search** lets you disable automatic searches, clear the local cache or enter an optional Google Books API key. Anonymous Google requests can be rejected or rate limited. If needed, enable Books API in your Google Cloud project, restrict a key to Books API and enter it on your own phone. The key stays in the app’s private preferences and is sent only to Google Books. Never add keys to source control or backups.
 
 Title or ISBN searches go to those services over HTTPS. Visible candidate covers may be fetched for comparison. Opening a saved record does not trigger a lookup. The private SQLite response cache keeps searches for seven days, empty results for six hours and work details and covers for 30 days, subject to eviction (180 entries or 18 MiB). Saved titles, descriptions and covers are stored separately and remain available offline. Backups include descriptions. Text and PDF shares omit descriptions and ISBNs.
 
-Version 1.1 upgrades a 1.0 shelf in place and can restore 1.0 backups. To update the original signed APK, install the new APK over it without uninstalling.
+Version 1.2 upgrades 1.0 and 1.1 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
 
 ## Using Booknest
 
@@ -34,6 +44,24 @@ Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Configure ANDROID_HO
 ./gradlew :app:testDebugUnitTest
 ```
 
-The packaged APK was compiled directly with the SDK build tools, signed and verified with apksigner. Its private signing key is excluded from this source archive. A local debug build uses another key. Use a separate device or back up the shelf before uninstalling an existing build. For future releases generate and retain your own private signing key.
+### Signing future updates in Codex
 
-ZXing Core 3.5.3 is used for EAN-13 recognition. Its Apache 2.0 license is included in app/src/main/res/raw. Book information and covers are supplied on request by Open Library and Google Books.
+Keep the original signing identity separate from Git and any public downloads. The app ID must stay `app.booknest.shelf`. Increase both `versionCode` and `versionName` in `app/build.gradle` for each release. Test first. Then run the update script with the previous signed APK and an output directory.
+
+```sh
+tools/build-update.sh ../output/Booknest-1.2.apk ../output
+```
+
+The script verifies the previous certificate and package, requires a higher version code and checks the signed output before copying it. The original workspace uses SDK tools in `../work/tools` and signing files in `../work/sign`. On a fresh Linux environment restore the private signing directory outside the checkout, set `BOOKNEST_SIGN_DIR` to the directory containing `booknest.jks` and `pass`, and set `ANDROID_HOME` to the SDK root. Use the Gradle release output in that environment.
+
+```sh
+./gradlew :app:assembleRelease
+BOOKNEST_UNSIGNED_APK="$PWD/app/build/outputs/apk/release/app-release-unsigned.apk" \
+  tools/build-update.sh /path/to/previous.apk /path/to/output
+```
+
+Back up the signing files securely before changing workspaces. A GitHub checkout alone cannot sign updates. The signing backup is separate from the JSON collection backup.
+
+The packaged APK was compiled directly with the SDK build tools, signed and verified with apksigner. Its private signing key is excluded from this source archive. A local debug build uses another key. Use a separate device or back up the shelf before uninstalling an existing build.
+
+ZXing Core 3.5.3 is used for EAN-13 recognition. Its Apache 2.0 license is included in app/src/main/res/raw. Book information and covers are supplied on request by Open Library, Google Books and MangaDex.
