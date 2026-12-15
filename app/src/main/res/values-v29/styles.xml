@@ -1,0 +1,7 @@
+<resources>
+<style name="Booknest" parent="ShelfBase">
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:navigationBarColor">#FAF8F1</item>
+    <item name="android:forceDarkAllowed">false</item>
+</style>
+</resources>

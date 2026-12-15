@@ -1,0 +1,104 @@
+package app.booknest.shelf;
+import android.content.*;
+import android.graphics.*;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.io.*;
+import java.nio.file.*;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import org.robolectric.android.controller.ActivityController;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+import com.google.zxing.oned.EAN13Writer;
+import com.google.zxing.BarcodeFormat;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk={26,35},qualifiers="w393dp-h850dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class ShelfTest {
+    MainActivity a;
+    Bitmap fixture(){
+        Bitmap picture=Bitmap.createBitmap(260,380,Bitmap.Config.ARGB_8888);
+        picture.eraseColor(Art.GREEN);
+        return picture;
+    }
+    void snap(String file)throws Exception{
+        new File("build").mkdirs();
+        int w=a.dp(393),h=a.dp(810);
+        a.root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        a.root.layout(0,0,w,h);
+        Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        a.root.draw(new Canvas(b));
+        try(FileOutputStream s=new FileOutputStream("build/"+file+".png")){b.compress(Bitmap.CompressFormat.PNG,100,s);}
+    }
+    @Test public void shelf()throws Exception{
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        a=controller.get();
+        snap("start");
+        a.newTitle();a.name.setText("Frieren");a.author.setText("Kanehito Yamada");a.volumes.setText("1-4, 3, 6");a.nextVolume();
+        assertEquals("1–4, 6–7",a.volumes.getText().toString());
+        snap("form");a.save();
+        assertEquals("1 title  ·  6 copies",Shelf.stats(a.db.all()));
+        a.edit(a.all.get(0),null);a.status=1;
+        a.image=Media.cover(fixture());a.save();
+        controller.recreate();a=controller.get();assertEquals(1,a.all.get(0).status);
+        String[][] items={{"Akira","Katsuhiro Otomo","1–6","9781421520544"},{"The Hobbit","J.R.R. Tolkien","","9780547928227"},{"Dune","Frank Herbert","","9780441172719"},{"Chainsaw Man","Tatsuki Fujimoto","1–8","9781974709939"},{"The Left Hand of Darkness","Ursula K. Le Guin","",""}};
+        for(String[] data:items){
+            Shelf.Title t=new Shelf.Title();t.name=data[0];t.author=data[1];t.volumes=data[2];t.isbn=data[3];
+            t.status=t.name.equals("Dune")?2:t.name.equals("Chainsaw Man")?1:0;
+            a.db.save(t,t.isbn.isEmpty()?null:Media.cover(fixture()));
+        }
+        a.home();snap("shelf");
+        a.query.setText("herbert");assertEquals(1,a.shown.size());
+        a.query.setText("");a.filter=1;a.refresh();assertEquals(3,a.shown.size());
+        List<Shelf.Title> list=a.db.all();
+        assertTrue(Shelf.asText(list).contains("Vol. 1–4, 6–7"));
+        File pdf=Art.pdf(a.getCacheDir(),a.db,list);
+        assertTrue(pdf.length()>1000);
+        Files.copy(pdf.toPath(),new File("build/shelf.pdf").toPath(),StandardCopyOption.REPLACE_EXISTING);
+        try(InputStream in=a.getContentResolver().openInputStream(SharedFiles.uri(pdf.getName()))){assertEquals('%',in.read());}
+        a.share();assertNotNull(org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog());
+        ByteArrayOutputStream backup=new ByteArrayOutputStream();a.db.backup(backup);
+        a.db.remove(list.get(0).id);assertEquals(5,a.db.all().size());
+        try{a.db.restore(new ByteArrayInputStream(Arrays.copyOf(backup.toByteArray(),300)));fail();}catch(Exception expected){}
+        assertEquals(5,a.db.all().size());
+        assertEquals(6,a.db.restore(new ByteArrayInputStream(backup.toByteArray())));
+        assertEquals(Shelf.asText(list),Shelf.asText(a.db.all()));
+        assertNotNull(a.db.cover(a.db.all().get(1).id));
+
+        controller.pause().stop().destroy();
+    }
+    @Test public void isbn() throws Exception{
+        String isbn="9780441172719";
+        assertTrue(Media.valid(isbn));assertTrue(Media.valid("0441172717"));assertFalse(Media.valid("9780441172718"));
+        com.google.zxing.common.BitMatrix m=new EAN13Writer().encode(isbn,BarcodeFormat.EAN_13,640,240);
+        Bitmap b=Bitmap.createBitmap(640,240,Bitmap.Config.ARGB_8888);
+        for(int y=0;y<240;y++)for(int x=0;x<640;x++)b.setPixel(x,y,m.get(x,y)?Color.BLACK:Color.WHITE);
+        assertEquals(isbn,Media.barcode(b));
+        Matrix matrix=new Matrix();matrix.postRotate(90);assertEquals(isbn,Media.barcode(Bitmap.createBitmap(b,0,0,640,240,matrix,true)));
+    }
+    @Test public void paginationAndSharing()throws Exception{
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        a=controller.get();
+        for(int i=1;i<=13;i++){
+            Shelf.Title t=new Shelf.Title();t.name="Title "+i;
+            if(i%2==1)t.volumes="1–3, 5, 8–10";
+            a.db.save(t,null);
+        }
+        a.home();a.share();
+        android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        dialog.getListView().performItemClick(null,1,1);
+        Intent chooser=Shadows.shadowOf(a).getNextStartedActivity();
+        assertEquals(Intent.ACTION_CHOOSER,chooser.getAction());
+        Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+        assertEquals(Intent.ACTION_SEND,send.getAction());
+        assertTrue(send.getStringExtra(Intent.EXTRA_TEXT).contains("Title 13"));
+        File pdf=Art.pdf(a.getCacheDir(),a.db,a.all);
+        new File("build").mkdirs();
+        Files.copy(pdf.toPath(),new File("build/long.pdf").toPath(),StandardCopyOption.REPLACE_EXISTING);
+        controller.pause().stop().destroy();
+    }
+}
