@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
     Catalog catalog;
     LookupPanel lookupPanel;
     TextView noMatch,online,helper,volLabel,removeCover;
-    View volBlock;
+    TextView setCount;
     TextView languageButton,editionButton,volumeHeading,nextButton;
     LinearLayout blackBooks;
     String language="",edition="";
@@ -333,9 +333,9 @@ public class MainActivity extends Activity {
                 TextView label=text("",12,GREEN,HEAD);
                 label.setMaxLines(3);label.setEllipsize(TextUtils.TruncateAt.END);
                 label.setPadding(dp(8),dp(5),dp(8),dp(5));add(badges,label,WRAP_CONTENT,WRAP_CONTENT,0);
-                TextView missing=text("",12,0xFF86400D,HEAD);
+                TextView missing=text("",12,GAP_INK,HEAD);
                 missing.setMaxLines(2);missing.setEllipsize(TextUtils.TruncateAt.END);
-                missing.setPadding(dp(8),dp(5),dp(8),dp(5));missing.setBackground(bg(0xFFFFE8C6,8,0));
+                missing.setPadding(dp(8),dp(5),dp(8),dp(5));missing.setBackground(bg(GAP_PAPER,8,0));
                 add(badges,missing,WRAP_CONTENT,WRAP_CONTENT,0);
                 add(card,badges,MATCH_PARENT,WRAP_CONTENT,8);
             }else card=existing;
@@ -343,7 +343,7 @@ public class MainActivity extends Activity {
             ((TextView)card.getChildAt(2)).setText(t.author.isEmpty()?t.kind():t.author);
             TextView print=(TextView)card.getChildAt(3);
             print.setText(t.printing());print.setVisibility(t.printing().isEmpty()?View.GONE:View.VISIBLE);
-            String gaps=t.manga()?Shelf.missingLabel(Shelf.parse(t.volumes),t.edition):"";
+            String gaps=t.missingLabel();
             TextView owned=(TextView)card.getChildAt(4);
             owned.setVisibility(gaps.isEmpty()?View.GONE:View.VISIBLE);
             owned.setText(gaps.isEmpty()?"":t.label());
@@ -395,7 +395,9 @@ public class MainActivity extends Activity {
         if(scan!=null)add(fields,caption("Done returns to review. Use the search icon to look up this title online."),MATCH_PARENT,WRAP_CONTENT,8);
         add(fields,options(new String[]{"Manga","Book"},manga?0:1,i->{
             if(manga==(i==0))return;
-            manga=i==0;volBlock.setVisibility(manga?View.VISIBLE:View.GONE);
+            manga=i==0;
+            if(manga&&value(volumes).isEmpty())volumes.setText("1");
+            else if(!manga&&editId==0&&scan==null&&value(volumes).equals("1"))volumes.setText("");
             if(!manga&&Shelf.paired(edition))edition="";
             refreshPrinting();
             lookupPanel.changed();
@@ -438,10 +440,13 @@ public class MainActivity extends Activity {
         add(editions,editionButton,MATCH_PARENT,WRAP_CONTENT,6);
         add(choices,languages,0,WRAP_CONTENT,0);gap(choices,10);add(choices,editions,0,WRAP_CONTENT,0);
         add(fields,choices,MATCH_PARENT,WRAP_CONTENT,0);
-        LinearLayout block=column();volBlock=block;
-        volumeHeading=text("Volumes owned",14,INK,HEAD);add(block,volumeHeading,MATCH_PARENT,WRAP_CONTENT,17);
+        LinearLayout block=column(),heading=row();
+        volumeHeading=text("Volumes owned",14,INK,HEAD);add(heading,volumeHeading,0,WRAP_CONTENT,0);
+        setCount=button("Set count",false,0,this::setBookCount);
+        add(heading,setCount,WRAP_CONTENT,WRAP_CONTENT,0);
+        add(block,heading,MATCH_PARENT,WRAP_CONTENT,17);
         LinearLayout volRow=row();
-        volumes=field("1–4, 6, 9–12",saved!=null?item.volumes:item.manga()?item.volumes:"1",2000);
+        volumes=field("1–4, 6, 9–12",item.numbers(),2000);
         volumes.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         add(volRow,volumes,0,WRAP_CONTENT,0);gap(volRow,8);
         nextButton=button("Next",false,R.drawable.plus,this::nextVolume);
@@ -461,7 +466,7 @@ public class MainActivity extends Activity {
         volLabel=caption("");add(block,volLabel,MATCH_PARENT,WRAP_CONTENT,6);
         if(editId==0&&saved==null&&manga&&isBlackTitle(item.name))edition=Shelf.BLACK;
         watch(volumes,this::showCount);refreshPrinting();
-        add(fields,block,MATCH_PARENT,WRAP_CONTENT,0);block.setVisibility(manga?View.VISIBLE:View.GONE);
+        add(fields,block,MATCH_PARENT,WRAP_CONTENT,0);
         label(fields,"Reading status");
         add(fields,options(Shelf.STATES,status,i->status=i),MATCH_PARENT,WRAP_CONTENT,7);
         label(fields,"ISBN (optional)");
@@ -518,9 +523,10 @@ public class MainActivity extends Activity {
         editionButton.setText(edition.isEmpty()?"Standard":edition);
         languageButton.setContentDescription("Language, "+languageButton.getText());
         editionButton.setContentDescription("Edition, "+editionButton.getText());
-        volumeHeading.setText(Shelf.paired(edition)?"Physical books owned":"Volumes owned");
+        setCount.setVisibility(manga?View.GONE:View.VISIBLE);
+        volumeHeading.setText(!manga?"Parts owned (optional)":Shelf.paired(edition)?"Physical books owned":"Volumes owned");
         blackBooks.setVisibility(Shelf.BLACK.equals(edition)?View.VISIBLE:View.GONE);
-        volumes.setHint(Shelf.BLACK.equals(edition)?"1–6":"1–4, 6, 9–12");
+        volumes.setHint(!manga?"1–3, 5":Shelf.BLACK.equals(edition)?"1–6":"1–4, 6, 9–12");
         volumes.setContentDescription(volumeHeading.getText());
         volumes.setError(null);
         showCount();
@@ -573,18 +579,40 @@ public class MainActivity extends Activity {
         set.flip(number);
         volumes.setError(null);volumes.setText(Shelf.compact(set));volumes.setSelection(volumes.length());
     }
+    void setBookCount(){
+        LinearLayout box=column();box.setPadding(dp(22),dp(10),dp(22),0);
+        add(box,caption("This replaces the list with consecutive parts starting at 1. For gaps, enter the numbers in Parts owned."),MATCH_PARENT,WRAP_CONTENT,0);
+        EditText count=field("Number of parts","",5);
+        count.setInputType(InputType.TYPE_CLASS_NUMBER);
+        add(box,count,MATCH_PARENT,WRAP_CONTENT,10);
+        AlertDialog prompt=dialog("Set book count").setView(box).setNegativeButton("Cancel",null)
+            .setPositiveButton("Apply",null).show();
+        prompt.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                int n=Integer.parseInt(value(count));
+                if(n<1||n>99999)throw new IllegalArgumentException();
+                volumes.setText(n==1?"1":"1–"+n);volumes.setSelection(volumes.length());
+                prompt.dismiss();
+            }catch(IllegalArgumentException ex){count.setError("Enter a number from 1 to 99999");}
+        });
+    }
     String volumeError(){
+        if(!manga)return "Enter parts like 1–3, 5 or leave blank for one book.";
         if(Shelf.BLACK.equals(edition))return "Select Black Edition books 1–6. Use the numbers on the spines.";
         return Shelf.paired(edition)?"Use physical book numbers starting at 1.":"Enter volumes like 1–4, 6.";
     }
     void showCount(){
         BitSet set=new BitSet();
         boolean black=Shelf.BLACK.equals(edition);
+        if(!manga&&value(volumes).isEmpty()){
+            volLabel.setText("Leave blank for one standalone book.");volLabel.setTextColor(MUTED);
+            nextButton.setEnabled(true);nextButton.setAlpha(1f);return;
+        }
         try{
             set=Shelf.physical(value(volumes),edition);
             int n=set.cardinality();
             String gaps=Shelf.missingLabel(set,edition);
-            String summary=Shelf.paired(edition)
+            String summary=!manga?n+(n==1?" part":" parts")+"  ·  Enter part numbers or ranges":Shelf.paired(edition)
                 ?(black?n+" of 6 books":n+(n==1?" book":" books"))+"  ·  Original volumes "+Shelf.originals(set)
                 :n+(n==1?" volume":" volumes")+(gaps.isEmpty()?"  ·  Use ranges like 1–4, 6":"");
             volLabel.setText(summary+(gaps.isEmpty()?"":"\n"+gaps));
@@ -617,9 +645,10 @@ public class MainActivity extends Activity {
         if(value(name).isEmpty()){problem(name,"Enter a title");return;}
         Title t=new Title();t.language=language;t.edition=edition;t.name=value(name);t.synopsis=value(synopsis);t.author=value(author);t.isbn=code();t.id=editId;t.status=status;
         if(!t.isbn.isEmpty()&&!Media.valid(t.isbn)){problem(isbn,"Check the ISBN or leave it blank");return;}
-        if(manga)try{
-            t.volumes=Shelf.compact(Shelf.physical(value(volumes),edition));
-            if(t.volumes.length()>2000)throw new IllegalArgumentException();
+        if(manga||!value(volumes).isEmpty())try{
+            String numbers=Shelf.compact(Shelf.physical(value(volumes),edition));
+            if(numbers.length()>2000)throw new IllegalArgumentException();
+            if(manga)t.volumes=numbers;else t.parts=numbers;
         }catch(IllegalArgumentException ex){problem(volumes,volumeError());return;}
         if(scan!=null){scan.done(this,t,image);return;}
         for(Title old:db.all()){
@@ -797,7 +826,7 @@ public class MainActivity extends Activity {
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.7").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.8").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){

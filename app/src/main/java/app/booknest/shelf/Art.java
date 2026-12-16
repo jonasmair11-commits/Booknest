@@ -11,6 +11,7 @@ import java.util.UUID;
 final class Art {
     static final int PAPER=0xFFFAF8F1,INK=0xFF19372E,GREEN=0xFF155842,PALE=0xFFE2EEE5,
       MUTED=0xFF586960,ORANGE=0xFFDE6C48,GOLD=0xFFF2B950,CREAM=0xFFFFF0CF;
+    static final int GAP_INK=0xFF86400D,GAP_PAPER=0xFFFFE8C6;
     static final Typeface SERIF=Typeface.create("serif",Typeface.BOLD);
     static final Typeface HEAD=Typeface.create("sans-serif-medium",Typeface.NORMAL);
 
@@ -132,6 +133,14 @@ final class Art {
         TextPaint p=new TextPaint(Paint.ANTI_ALIAS_FLAG);p.setTextSize(size);p.setColor(color);p.setTypeface(font);
         return StaticLayout.Builder.obtain(value,0,value.length(),p,300).setIncludePad(false).build();
     }
+    static StaticLayout[] pdfLines(Shelf.Title t){
+        StaticLayout title=block(t.name,16,INK,SERIF);
+        StaticLayout author=block(t.author.isEmpty()?t.kind():t.author,12,MUTED,Typeface.DEFAULT);
+        StaticLayout info=block(t.details(),12,GREEN,HEAD);
+        String gaps=t.missingLabel();
+        if(gaps.isEmpty())return new StaticLayout[]{title,author,info};
+        return new StaticLayout[]{title,author,info,block(gaps,12,GAP_INK,HEAD)};
+    }
     static Canvas page(Snapshot doc,int n,String stats,String date)throws IOException{
         Canvas c=doc.next();
         c.drawColor(PAPER);
@@ -152,39 +161,51 @@ final class Art {
             int number=1, y=77;
             Canvas canvas=page(doc,number,stats,date);
             Paint rule=new Paint();rule.setColor(0xFFD8DFD5);
+            Paint badge=new Paint(Paint.ANTI_ALIAS_FLAG);badge.setColor(GAP_PAPER);
             for(Shelf.Title t:list){
-                String sub=t.author.isEmpty()?t.kind():t.author;
-                StaticLayout title=block(t.name,16,INK,SERIF);
-                StaticLayout author=block(sub,12,MUTED,Typeface.DEFAULT);
-                StaticLayout info=block(t.details(),12,GREEN,HEAD);
-                int content=title.getHeight()+author.getHeight()+info.getHeight()+9;
-                int needed=Math.max(90,content+20);
+                StaticLayout[] lines=pdfLines(t);
+                int content=5*(lines.length-1);
+                for(StaticLayout line:lines)content+=line.getHeight();
+                int needed=Math.max(90,content+14);
                 if(y>77 && y+needed>628){
                     canvas=page(doc,++number,stats,date);y=77;
                 }
                 byte[] cover=db.cover(t.id);
                 drawCover(canvas,22,y+7,53,74,t.name,cover==null?null:BitmapFactory.decodeByteArray(cover,0,cover.length));
                 int bottom=y+90;
-                y+=Math.max(10,(needed-content)/2);
-                for(StaticLayout layout:new StaticLayout[]{title,author,info}){
+                y+=(needed-content)/2;
+                for(int part=0;part<lines.length;part++){
+                    StaticLayout layout=lines[part];
+                    boolean missing=part==3;
                     int first=0;
                     while(first<layout.getLineCount()){
                         int end=first;
                         while(end<layout.getLineCount()&&y+layout.getLineBottom(end)-layout.getLineTop(first)<=625)end++;
                         if(end!=first){
                             int height=layout.getLineTop(end)-layout.getLineTop(first);
+                            if(missing){
+                                float width=0;
+                                for(int i=first;i<end;i++)width=Math.max(width,layout.getLineWidth(i));
+                                canvas.drawRoundRect(85,y-2,95+width,y+height+2,4,4,badge);
+                            }
                             canvas.save();canvas.clipRect(85,y,398,y+height);
                             canvas.translate(90,y-layout.getLineTop(first));layout.draw(canvas);canvas.restore();
                             y+=height;
                         }
                         if(end<layout.getLineCount()){
-                            canvas=page(doc,++number,stats,date);y=77;bottom=77;
+                            canvas=page(doc,++number,stats,date);
+                            // A very long list can span pages. Identify the series on each one.
+                            TextPaint pen=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                            pen.setTextSize(12);pen.setTypeface(HEAD);pen.setColor(INK);
+                            String suffix=missing&&end>0?" · Missing (continued)":" · Continued";
+                            String name=TextUtils.ellipsize(t.name,pen,376-pen.measureText(suffix),TextUtils.TruncateAt.END).toString();
+                            canvas.drawText(name+suffix,22,88,pen);y=100;bottom=100;
                         }
                         first=end;
                     }
                     y+=5;
                 }
-                y=Math.max(bottom,y+4);
+                y=Math.max(bottom,y+2);
                 canvas.drawLine(22,y,398,y,rule);
             }
             doc.finish();

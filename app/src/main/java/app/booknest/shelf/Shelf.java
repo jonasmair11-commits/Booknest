@@ -50,7 +50,7 @@ final class Shelf extends SQLiteOpenHelper {
 
     static class Title {
         long id;
-        String name="",author="",volumes="",isbn="",synopsis="",language="",edition="";
+        String name="",author="",volumes="",parts="",isbn="",synopsis="",language="",edition="";
         int status;
         // A shelf scan compares many candidates against each saved title.
         private String cachedName,cachedKey;
@@ -63,15 +63,26 @@ final class Shelf extends SQLiteOpenHelper {
             return cachedKey;
         }
         boolean manga() { return !volumes.isEmpty(); }
+        // Old shelves use an empty manga volume list to identify books.
+        // Store book parts separately so filters and catalogue routing stay intact.
+        String numbers(){return manga()?volumes:parts;}
+        boolean numbered(){return !numbers().isEmpty();}
         String kind() { return manga() ? "Manga" : "Book"; }
         String printing(){
             return language+(edition.isEmpty()?"":(language.isEmpty()?"":" · ")+edition);
         }
         String label(){
-            if(!manga())return "Book";
+            if(!manga()){
+                if(parts.isEmpty())return "Book";
+                int n=count();
+                return n==1?"Part "+parts:n+" parts ("+parts+")";
+            }
             if(!paired(edition))return "Vol. "+volumes;
             BitSet books=physical(volumes,edition);
             return (books.cardinality()==1?"Book ":"Books ")+volumes+" · Original vol. "+originals(books);
+        }
+        String missingLabel(){
+            return numbered()?Shelf.missingLabel(parse(numbers()),edition):"";
         }
         String details(){
             return (printing().isEmpty()?"":printing()+" · ")+label()+" · "+STATES[status];
@@ -88,7 +99,7 @@ final class Shelf extends SQLiteOpenHelper {
             for(String token:query.split("\\s+"))if(!haystack.contains(token))return false;
             return true;
         }
-        int count() { return manga() ? parse(volumes).cardinality() : 1; }
+        int count() { return numbered() ? parse(numbers()).cardinality() : 1; }
         String description() {
             return name+(author.isEmpty()?"":" — "+author)+" · "+details();
         }
@@ -126,9 +137,9 @@ final class Shelf extends SQLiteOpenHelper {
         return text.toString();
     }
 
-    Shelf(Context c){super(c.getApplicationContext(),"shelf.db",null,3);}
+    Shelf(Context c){super(c.getApplicationContext(),"shelf.db",null,4);}
     public void onCreate(SQLiteDatabase db){
-        db.execSQL("CREATE TABLE titles(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,author TEXT,volumes TEXT,isbn TEXT,status INTEGER,cover BLOB,synopsis TEXT NOT NULL DEFAULT '',language TEXT NOT NULL DEFAULT '',edition TEXT NOT NULL DEFAULT '')");
+        db.execSQL("CREATE TABLE titles(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,author TEXT,volumes TEXT,isbn TEXT,status INTEGER,cover BLOB,synopsis TEXT NOT NULL DEFAULT '',language TEXT NOT NULL DEFAULT '',edition TEXT NOT NULL DEFAULT '',parts TEXT NOT NULL DEFAULT '')");
     }
     public void onUpgrade(SQLiteDatabase db,int before,int after){
         if(before<2) db.execSQL("ALTER TABLE titles ADD COLUMN synopsis TEXT NOT NULL DEFAULT ''");
@@ -136,15 +147,16 @@ final class Shelf extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE titles ADD COLUMN language TEXT NOT NULL DEFAULT ''");
             db.execSQL("ALTER TABLE titles ADD COLUMN edition TEXT NOT NULL DEFAULT ''");
         }
+        if(before<4)db.execSQL("ALTER TABLE titles ADD COLUMN parts TEXT NOT NULL DEFAULT ''");
     }
     List<Title> all() {
         List<Title> titles=new ArrayList<>();
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,author,volumes,isbn,status,synopsis,language,edition FROM titles ORDER BY id DESC",null)){
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,author,volumes,isbn,status,synopsis,language,edition,parts FROM titles ORDER BY id DESC",null)){
             while(c.moveToNext()){
                 Title t=new Title();
                 t.id=c.getLong(0);t.name=c.getString(1);t.author=c.getString(2);
                 t.volumes=c.getString(3);t.isbn=c.getString(4);t.status=c.getInt(5);t.synopsis=c.getString(6);
-                t.language=c.getString(7);t.edition=c.getString(8);
+                t.language=c.getString(7);t.edition=c.getString(8);t.parts=c.getString(9);
                 titles.add(t);
             }
         }
@@ -158,7 +170,7 @@ final class Shelf extends SQLiteOpenHelper {
     void save(Title t,byte[] image){
         ContentValues values=new ContentValues();
         values.put("name",t.name);values.put("author",t.author);values.put("isbn",t.isbn);
-        values.put("volumes",t.volumes);values.put("status",t.status);values.put("cover",image);
+        values.put("volumes",t.volumes);values.put("parts",t.parts);values.put("status",t.status);values.put("cover",image);
         values.put("synopsis",t.synopsis);
         values.put("language",t.language);values.put("edition",t.edition);
         SQLiteDatabase db=getWritableDatabase();
@@ -178,6 +190,7 @@ final class Shelf extends SQLiteOpenHelper {
                 out.beginObject().name("title").value(t.name).name("author").value(t.author)
                    .name("volumes").value(t.volumes).name("isbn").value(t.isbn).name("status").value(t.status).name("description").value(t.synopsis)
                    .name("language").value(t.language).name("edition").value(t.edition);
+                if(!t.parts.isEmpty())out.name("parts").value(t.parts);
                 byte[] image=cover(t.id);
                 if(image!=null) out.name("image").value(android.util.Base64.encodeToString(image,android.util.Base64.NO_WRAP));
                 out.endObject();
@@ -202,6 +215,7 @@ final class Shelf extends SQLiteOpenHelper {
                         case "title":t.name=in.nextString().trim();break;
                         case "author":t.author=in.nextString();break;
                         case "volumes":t.volumes=in.nextString();break;
+                        case "parts":t.parts=in.nextString();break;
                         case "status":t.status=in.nextInt();break;
                         case "isbn":t.isbn=in.nextString();break;
                         case "description":t.synopsis=in.nextString();break;
@@ -224,7 +238,10 @@ final class Shelf extends SQLiteOpenHelper {
                 if(t.language.length()>40||t.language.contains("\n")||t.language.contains("\r"))throw new IOException();
                 if(t.edition.length()>40||t.edition.contains("\n")||t.edition.contains("\r")||
                    (!t.manga()&&paired(t.edition)))throw new IOException();
-                if(t.manga()) t.volumes=compact(physical(t.volumes,t.edition));
+                if(t.parts.length()>2000||(t.manga()&&!t.parts.isEmpty()))throw new IOException();
+                if(t.manga())t.volumes=compact(physical(t.volumes,t.edition));
+                else if(t.numbered())t.parts=compact(parse(t.parts));
+                if(t.numbers().length()>2000)throw new IOException();
                 save(t,image);count++;
             }
             in.endArray();in.endObject();

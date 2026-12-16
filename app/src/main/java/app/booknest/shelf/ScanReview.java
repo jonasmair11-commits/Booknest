@@ -77,6 +77,11 @@ final class ScanReview {
             if(possible.isEmpty())continue;
             if(possible.size()!=1){row.uncertain=true;row.checked=false;continue;}
             Title old=possible.get(0);
+            if(!old.parts.isEmpty()&&t.manga()&&t.edition.isEmpty()){
+                // Numbered spines default to manga until matched with a known book series.
+                t.parts=t.volumes;t.volumes="";
+                row.uncertain=true;row.checked=false;
+            }
             if(t.manga()!=old.manga()){
                 row.uncertain=true;row.checked=false;
                 if(!old.manga())continue;
@@ -108,7 +113,7 @@ final class ScanReview {
         if(t.name.isEmpty())return change.block("Enter a title");
         if(!t.manga()&&Shelf.paired(t.edition))return change.block("Tap to enter physical book numbers");
         BitSet volumes=null;
-        if(t.manga())try{volumes=Shelf.physical(t.volumes,t.edition);}
+        if(t.numbered())try{volumes=Shelf.physical(t.numbers(),t.edition);}
         catch(IllegalArgumentException ex){return change.block("Check the volume numbers");}
         for(Title old:library){
             boolean sameEdition=sameName(t,old)&&t.manga()==old.manga()&&t.edition.equalsIgnoreCase(old.edition);
@@ -119,13 +124,14 @@ final class ScanReview {
                 if(!t.language.isEmpty()&&!old.language.isEmpty())continue;
                 return change.block("Check language against your shelf");
             }
-            if(!t.manga())return change.block("Already on your shelf");
+            if(!old.parts.isEmpty()&&!t.numbered())return change.block("Tap to enter part numbers");
+            if(!t.numbered()||!old.numbered())return change.block("Already on your shelf");
             if(change.existing!=null)return change.block("Multiple matches • edit on your shelf");
             change.existing=old;
-            BitSet owned=Shelf.parse(old.volumes);
+            BitSet owned=Shelf.parse(old.numbers());
             volumes.andNot(owned);
             if(volumes.isEmpty())return change.block("Already on your shelf");
-            change.note="Add "+(Shelf.paired(old.edition)?"books ":"vol. ")+Shelf.compact(volumes)+" to your series";
+            change.note="Add "+(!old.manga()?"parts ":Shelf.paired(old.edition)?"books ":"vol. ")+Shelf.compact(volumes)+" to your series";
             owned.or(volumes);change.combined=Shelf.compact(owned);
             if(change.combined.length()>2000)return change.block("Volume list is too long");
         }
@@ -165,9 +171,9 @@ final class ScanReview {
     void adjustRange(MainActivity a,Suggestion row){
         Title title=row.title;
         String edition=title.edition;
-        boolean paired=Shelf.paired(edition);
-        int start=title.manga()?Shelf.parse(title.volumes).nextSetBit(0):1;
-        int copies=title.manga()&&!row.uncertain?title.count():row.occurrences;
+        boolean paired=Shelf.paired(edition)||!title.parts.isEmpty();
+        int start=title.numbered()?Shelf.parse(title.numbers()).nextSetBit(0):1;
+        int copies=title.numbered()&&!row.uncertain?title.count():row.occurrences;
         LinearLayout form=a.column();
         form.setPadding(a.dp(22),a.dp(12),a.dp(22),0);
         a.add(form,a.caption(row.occurrences+" matching spines · "+title.name),MATCH_PARENT,WRAP_CONTENT,0);
@@ -198,7 +204,7 @@ final class ScanReview {
         ScrollView scrollView=new ScrollView(a);scrollView.addView(form);
         android.app.AlertDialog.Builder builder=a.dialog("Adjust range").setView(scrollView)
             .setNegativeButton("Cancel",null).setPositiveButton("Apply",null);
-        if(!row.observed.isEmpty()&&!row.observed.equals(title.volumes))
+        if(!row.observed.isEmpty()&&!row.observed.equals(title.numbers()))
             builder.setNeutralButton("Use detected",(d,i)->setNumbers(a,row,row.observed));
         android.app.AlertDialog dialog=builder.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -208,7 +214,7 @@ final class ScanReview {
     }
 
     private void setNumbers(MainActivity a,Suggestion row,String numbers){
-        row.title.volumes=numbers;
+        if(row.title.parts.isEmpty())row.title.volumes=numbers;else row.title.parts=numbers;
         row.estimated=false;row.checked=row.checked||!row.unconfirmed;row.uncertain=false;row.needsVolumes=false;
         show(a);
     }
@@ -300,7 +306,7 @@ final class ScanReview {
             try{summary=row.needsVolumes?"Manga":t.label();}
             catch(IllegalArgumentException ex){summary="Books "+t.volumes;}
             if(!t.printing().isEmpty())summary+=" · "+t.printing();
-            if(!row.unconfirmed||t.manga()||!t.printing().isEmpty())
+            if(!row.unconfirmed||t.numbered()||!t.printing().isEmpty())
                 a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
             if(row.unconfirmed&&row.alternatives!=null){
                 Catalog.Book top=row.alternatives.books.get(0);
@@ -334,7 +340,7 @@ final class ScanReview {
             a.dialog("Discard these suggestions?").setMessage("Nothing will be added to your shelf.")
                 .setNegativeButton("Keep reviewing",null).setPositiveButton("Scan again",(d,i)->{a.home();a.scanShelf();}).show();
         }),MATCH_PARENT,WRAP_CONTENT,10);
-        if(!rows.isEmpty())a.add(list,a.caption("Existing series keep their details. Only new volumes are added."),MATCH_PARENT,WRAP_CONTENT,12);
+        if(!rows.isEmpty())a.add(list,a.caption("Existing series keep their details. Only new volumes or parts are added."),MATCH_PARENT,WRAP_CONTENT,12);
         count(save);a.root.requestFocus();scrollView.post(()->scrollView.scrollTo(0,scroll));
     }
 
@@ -387,9 +393,11 @@ final class ScanReview {
                     row.title.id=0;
                     library.add(row.title);
                 }else{
-                    change.existing.volumes=change.combined;
+                    boolean manga=change.existing.manga();
+                    if(manga)change.existing.volumes=change.combined;
+                    else change.existing.parts=change.combined;
                     android.content.ContentValues update=new android.content.ContentValues();
-                    update.put("volumes",change.combined);
+                    update.put(manga?"volumes":"parts",change.combined);
                     if(db.update("titles",update,"id=?",new String[]{Long.toString(change.existing.id)})!=1)
                         throw new IllegalStateException();
                 }
