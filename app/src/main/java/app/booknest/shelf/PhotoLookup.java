@@ -71,7 +71,7 @@ final class PhotoLookup {
             // A biography can have an exact title match on an author's name.
             // Undo that autofill when a later row identifies the byline.
             row.title.name=original;
-            row.title.author=row.title.isbn=row.title.synopsis="";
+            row.title.author=row.title.isbn=row.title.synopsis=row.title.publisher="";row.title.total=0;
             row.cover=null;
         }
         hold(row,"Possible author of “"+work+"”");

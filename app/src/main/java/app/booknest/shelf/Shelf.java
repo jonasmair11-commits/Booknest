@@ -8,6 +8,7 @@ import android.util.*;
 import java.util.*;
 import java.io.*;
 import java.text.DateFormat;
+import java.time.YearMonth;
 
 final class Shelf extends SQLiteOpenHelper {
     static final String[] STATES = {"Unread","Reading","Finished"};
@@ -26,16 +27,18 @@ final class Shelf extends SQLiteOpenHelper {
         if(BLACK.equals(edition)&&set.length()>7)throw new IllegalArgumentException();
         return set;
     }
-    // Only gaps bounded by owned copies. A run can start anywhere, including zero.
-    static String missing(BitSet owned){
-        if(owned.isEmpty())return "";
+    static int regularCount(BitSet set){return set.cardinality()-(set.get(0)?1:0);}
+    static BitSet missingNumbers(BitSet owned,int total){
         BitSet gaps=new BitSet();
-        gaps.set(owned.nextSetBit(0),owned.length());
+        if(total>0)gaps.set(1,total+1);
+        else if(!owned.isEmpty())gaps.set(owned.nextSetBit(0),owned.length());
         gaps.andNot(owned);
-        return compact(gaps);
+        return gaps;
     }
-    static String missingLabel(BitSet owned,String edition){
-        String gaps=missing(owned);
+    static String missing(BitSet owned){return compact(missingNumbers(owned,0));}
+    static String missingLabel(BitSet owned,String edition){return missingLabel(owned,edition,0);}
+    static String missingLabel(BitSet owned,String edition,int total){
+        String gaps=compact(missingNumbers(owned,total));
         if(gaps.isEmpty())return "";
         if(!paired(edition))return "Missing "+gaps;
         return (gaps.matches("[0-9]+")?"Missing book ":"Missing books ")+gaps;
@@ -53,6 +56,22 @@ final class Shelf extends SQLiteOpenHelper {
         String name="",author="",volumes="",parts="",isbn="",synopsis="",language="",edition="";
         int status;
         boolean complete;
+        int total;
+        String publisher="",added="",currency="";
+        long paid=-1;
+        int target(){return BLACK.equals(edition)?6:total;}
+        // A volume zero is an extra, outside the 1..total run.
+        int towardsTotal(){return numbered()?regularCount(parse(numbers())):0;}
+        String progress(){
+            if(!numbered()||target()==0)return "";
+            BitSet set=parse(numbers());
+            return regularCount(set)+"/"+target()+" owned"+(set.get(0)?" + vol. 0":"");
+        }
+        BitSet gaps(){return numbered()?missingNumbers(parse(numbers()),target()):new BitSet();}
+        void checkTotal(){
+            if(total<0||total>99999||total>0&&(!numbered()||parse(numbers()).length()-1>target()))
+                throw new IllegalArgumentException("Invalid series total");
+        }
         // A shelf scan compares many candidates against each saved title.
         private String cachedName,cachedKey;
         String nameKey(){
@@ -83,10 +102,11 @@ final class Shelf extends SQLiteOpenHelper {
             return (books.cardinality()==1?"Book ":"Books ")+volumes+" · Original vol. "+originals(books);
         }
         String missingLabel(){
-            return numbered()?Shelf.missingLabel(parse(numbers()),edition):"";
+            return numbered()?Shelf.missingLabel(parse(numbers()),edition,target()):"";
         }
         String details(){
-            return (printing().isEmpty()?"":printing()+" · ")+label()+" · "+STATES[status]+(complete?" · Collection complete":"");
+            String amount=progress();
+            return (printing().isEmpty()?"":printing()+" · ")+label()+(amount.isEmpty()?"":" · "+amount)+" · "+STATES[status]+(complete?" · Collection complete":"");
         }
         boolean duplicateOf(Title other){
             if(Catalog.equivalent(isbn,other.isbn))return true;
@@ -157,9 +177,11 @@ final class Shelf extends SQLiteOpenHelper {
         return text.toString();
     }
 
-    Shelf(Context c){super(c.getApplicationContext(),"shelf.db",null,5);}
+    Shelf(Context c){super(c.getApplicationContext(),"shelf.db",null,6);}
+    private static final String[] SERIES_COLUMNS={"total INTEGER NOT NULL DEFAULT 0","publisher TEXT NOT NULL DEFAULT ''",
+        "paid INTEGER NOT NULL DEFAULT -1","currency TEXT NOT NULL DEFAULT ''","added TEXT NOT NULL DEFAULT ''"};
     public void onCreate(SQLiteDatabase db){
-        db.execSQL("CREATE TABLE titles(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,author TEXT,volumes TEXT,isbn TEXT,status INTEGER,cover BLOB,synopsis TEXT NOT NULL DEFAULT '',language TEXT NOT NULL DEFAULT '',edition TEXT NOT NULL DEFAULT '',parts TEXT NOT NULL DEFAULT '',complete INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE titles(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,author TEXT,volumes TEXT,isbn TEXT,status INTEGER,cover BLOB,synopsis TEXT NOT NULL DEFAULT '',language TEXT NOT NULL DEFAULT '',edition TEXT NOT NULL DEFAULT '',parts TEXT NOT NULL DEFAULT '',complete INTEGER NOT NULL DEFAULT 0,"+String.join(",",SERIES_COLUMNS)+")");
     }
     public void onUpgrade(SQLiteDatabase db,int before,int after){
         if(before<2) db.execSQL("ALTER TABLE titles ADD COLUMN synopsis TEXT NOT NULL DEFAULT ''");
@@ -169,15 +191,18 @@ final class Shelf extends SQLiteOpenHelper {
         }
         if(before<4)db.execSQL("ALTER TABLE titles ADD COLUMN parts TEXT NOT NULL DEFAULT ''");
         if(before<5)db.execSQL("ALTER TABLE titles ADD COLUMN complete INTEGER NOT NULL DEFAULT 0");
+        if(before<6)for(String column:SERIES_COLUMNS)db.execSQL("ALTER TABLE titles ADD COLUMN "+column);
     }
     List<Title> all() {
         List<Title> titles=new ArrayList<>();
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,author,volumes,isbn,status,synopsis,language,edition,parts,complete FROM titles ORDER BY id DESC",null)){
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,author,volumes,isbn,status,synopsis,language,edition,parts,complete,total,publisher,paid,currency,added FROM titles ORDER BY id DESC",null)){
             while(c.moveToNext()){
                 Title t=new Title();
                 t.id=c.getLong(0);t.name=c.getString(1);t.author=c.getString(2);
                 t.volumes=c.getString(3);t.isbn=c.getString(4);t.status=c.getInt(5);t.synopsis=c.getString(6);
                 t.language=c.getString(7);t.edition=c.getString(8);t.parts=c.getString(9);t.complete=c.getInt(10)!=0;
+                t.total=c.getInt(11);t.publisher=c.getString(12);t.paid=c.getLong(13);t.currency=c.getString(14);t.added=c.getString(15);
+                if(t.complete&&BLACK.equals(t.edition)&&t.count()<6)t.complete=false;
                 titles.add(t);
             }
         }
@@ -188,10 +213,15 @@ final class Shelf extends SQLiteOpenHelper {
             return c.moveToFirst() ? c.getBlob(0) : null;
         }
     }
-    void save(Title t,byte[] image){
+    void save(Title t,byte[] image){write(t,image,false);}
+    private void write(Title t,byte[] image,boolean restoring){
+        t.checkTotal();
         ContentValues values=new ContentValues();
         values.put("name",t.name);values.put("author",t.author);values.put("isbn",t.isbn);
         values.put("volumes",t.volumes);values.put("parts",t.parts);values.put("status",t.status);values.put("cover",image);
+        if(t.id==0)values.put("added",restoring?t.added:YearMonth.now().toString());
+        values.put("total",t.total);values.put("publisher",t.publisher);
+        values.put("paid",t.paid);values.put("currency",t.currency);
         values.put("complete",t.complete&&t.missingLabel().isEmpty());
         values.put("synopsis",t.synopsis);
         values.put("language",t.language);values.put("edition",t.edition);
@@ -212,6 +242,10 @@ final class Shelf extends SQLiteOpenHelper {
                 out.beginObject().name("title").value(t.name).name("author").value(t.author)
                    .name("volumes").value(t.volumes).name("isbn").value(t.isbn).name("status").value(t.status).name("description").value(t.synopsis)
                    .name("language").value(t.language).name("edition").value(t.edition);
+                if(t.total>0)out.name("total").value(t.total);
+                if(!t.publisher.isEmpty())out.name("publisher").value(t.publisher);
+                if(t.paid>=0)out.name("paid").value(t.paid).name("currency").value(t.currency);
+                if(!t.added.isEmpty())out.name("added").value(t.added);
                 if(t.complete)out.name("complete").value(true);
                 if(!t.parts.isEmpty())out.name("parts").value(t.parts);
                 byte[] image=cover(t.id);
@@ -238,6 +272,11 @@ final class Shelf extends SQLiteOpenHelper {
                         case "title":t.name=in.nextString().trim();break;
                         case "author":t.author=in.nextString();break;
                         case "volumes":t.volumes=in.nextString();break;
+                        case "total":t.total=in.nextInt();break;
+                        case "publisher":t.publisher=in.nextString().trim();break;
+                        case "paid":t.paid=in.nextLong();break;
+                        case "currency":t.currency=in.nextString();break;
+                        case "added":t.added=in.nextString();break;
                         case "complete":t.complete=in.nextBoolean();break;
                         case "parts":t.parts=in.nextString();break;
                         case "status":t.status=in.nextInt();break;
@@ -266,7 +305,11 @@ final class Shelf extends SQLiteOpenHelper {
                 if(t.manga())t.volumes=compact(physical(t.volumes,t.edition));
                 else if(t.numbered())t.parts=compact(parse(t.parts));
                 if(t.numbers().length()>2000)throw new IOException();
-                save(t,image);count++;
+                if(t.publisher.length()>120||t.paid< -1||t.paid>99999999999L||
+                   !(t.paid<0?t.currency.isEmpty():t.currency.matches("[A-Z]{3}"))||
+                   !t.added.matches("([0-9]{4}-(0[1-9]|1[0-2]))?"))throw new IOException();
+                try{write(t,image,true);}catch(IllegalArgumentException ex){throw new IOException(ex);}
+                count++;
             }
             in.endArray();in.endObject();
             if(in.peek()!=JsonToken.END_DOCUMENT || count==0) throw new IOException();

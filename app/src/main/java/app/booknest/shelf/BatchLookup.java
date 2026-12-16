@@ -68,6 +68,9 @@ final class BatchLookup {
     static void fill(Suggestion row,Catalog.Book book){
         Shelf.Title t=row.title;
         t.name=book.title;t.author=book.author;t.synopsis=book.description;
+        t.publisher=book.publisher;
+        if(t.manga()&&t.edition.isEmpty()&&book.total>0&&Shelf.parse(t.volumes).length()-1<=book.total)
+            t.total=book.total;
         if(!book.series)t.isbn=book.isbn;
         row.cover=book.image;
         row.lookupNote=book.source();
@@ -78,7 +81,7 @@ final class BatchLookup {
         Suggestion row=queue.get(index);
         LinearLayout box=a.column();box.setGravity(Gravity.CENTER);
         a.add(box,new ProgressBar(a),56,56,0);
-        a.add(box,a.text("Finding details · "+(index+1)+" of "+size(),21,INK,SERIF),WRAP_CONTENT,WRAP_CONTENT,18);
+        a.add(box,a.text("Finding details · "+(index+1)+" of "+size(),21,a.INK,SERIF),WRAP_CONTENT,WRAP_CONTENT,18);
         a.add(box,a.caption(row.title.name),WRAP_CONTENT,WRAP_CONTENT,9);
         a.add(box,a.button("Stop and review",false,0,()->review.cancel(a)),WRAP_CONTENT,WRAP_CONTENT,20);
         a.add(a.body,box,MATCH_PARENT,0,0);

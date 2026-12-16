@@ -48,6 +48,7 @@ final class LookupPanel {
     void changed(){
         if(filling)return;
         stop();
+        clearSuggestions();
         // Keep edits made by hand. Drop untouched suggestions if the user continues typing.
         if(automatic!=null){
             if(value(a.author).equals(automatic.author))a.author.setText("");
@@ -109,7 +110,7 @@ final class LookupPanel {
         int total=results.books.size(),count=Math.min(visible,total);
         panel.removeAllViews();
         LinearLayout header=a.row();
-        a.add(header,a.text(total==1?(results.books.get(0).series?"Is this your series?":"Is this your edition?"):"Choose a match",15,GREEN,HEAD),0,WRAP_CONTENT,0);
+        a.add(header,a.text(total==1?(results.books.get(0).series?"Is this your series?":"Is this your edition?"):"Choose a match",15,a.GREEN,HEAD),0,WRAP_CONTENT,0);
         TextView dismiss=a.button("Dismiss",false,0,()->{stop();hint();});
         a.touch(dismiss,0,12,0,()->{stop();hint();});
         a.add(header,dismiss,WRAP_CONTENT,WRAP_CONTENT,0);
@@ -119,11 +120,11 @@ final class LookupPanel {
             Catalog.Book book=results.books.get(i);
             LinearLayout row=a.row(),info=a.column();
             row.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
-            a.touch(row,MainActivity.WHITE,14,MainActivity.LINE,()->choose(book,false));
+            a.touch(row,a.SURFACE,14,a.LINE,()->choose(book,false));
             Cover cover=new Cover(a);covers[i]=cover;
             cover.bind(book.title,a.bitmap(book.image));
             a.add(row,cover,56,80,0);a.gap(row,11);
-            TextView title=a.text(book.title,16,INK,HEAD);
+            TextView title=a.text(book.title,16,a.INK,HEAD);
             title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
             a.add(info,title,MATCH_PARENT,WRAP_CONTENT,0);
             if(!book.alternate.isEmpty()){
@@ -133,8 +134,8 @@ final class LookupPanel {
             TextView author=a.caption(book.byline());author.setMaxLines(2);author.setEllipsize(TextUtils.TruncateAt.END);
             a.add(info,author,MATCH_PARENT,WRAP_CONTENT,3);
             String line=book.source()+(book.detail.isEmpty()?"":" · "+book.detail);
-            a.add(info,a.text(line,12,MUTED,HEAD),MATCH_PARENT,WRAP_CONTENT,4);
-            if(!book.isbn.isEmpty())a.add(info,a.text("ISBN "+book.isbn,12,GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,3);
+            a.add(info,a.text(line,12,a.MUTED,HEAD),MATCH_PARENT,WRAP_CONTENT,4);
+            if(!book.isbn.isEmpty())a.add(info,a.text("ISBN "+book.isbn,12,a.GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,3);
             a.add(row,info,0,WRAP_CONTENT,0);a.add(panel,row,MATCH_PARENT,WRAP_CONTENT,6);
         }
         // Expand in small batches so a broad manga search does not fetch
@@ -190,12 +191,21 @@ final class LookupPanel {
                 .setNegativeButton("Cancel",null).setPositiveButton("Replace",(d,i)->apply(book,false)).show();
         }else apply(book,auto);
     }
+    private void clearSuggestions(){
+        if(!a.autoTotal.isEmpty()&&value(a.total).equals(a.autoTotal))a.total.setText("");
+        if(!a.autoPublisher.isEmpty()&&value(a.publisher).equals(a.autoPublisher))a.publisher.setText("");
+        a.autoTotal=a.autoPublisher="";
+    }
     private void apply(Catalog.Book book,boolean auto){
         filling=true;
         try{
             if(!auto||!valueTitle().equals(book.title)){
                 a.name.setText(book.title);a.name.setSelection(a.name.length());
             }
+            clearSuggestions();
+            if(value(a.publisher).isEmpty()&&!book.publisher.isEmpty())a.publisher.setText(a.autoPublisher=book.publisher);
+            if(a.manga&&a.edition.isEmpty()&&value(a.total).isEmpty()&&book.total>0)
+                a.total.setText(a.autoTotal=String.valueOf(book.total));
             a.author.setText(book.author);
             if(!book.series)a.isbn.setText(book.isbn);
             a.synopsis.setText(book.description);

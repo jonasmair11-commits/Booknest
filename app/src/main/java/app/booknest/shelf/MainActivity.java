@@ -3,6 +3,7 @@ package app.booknest.shelf;
 import android.app.*;
 import android.content.*;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.net.Uri;
@@ -25,7 +26,11 @@ import static app.booknest.shelf.Shelf.Title;
 
 public class MainActivity extends Activity {
     static final int PICK_COVER=10,SCAN=11,BACKUP=12,RESTORE=13,PICK_BARCODE=14,TAKE_SHELF=15,PICK_SHELF=16;
-    static final int LINE=0xFFDCDFD4,WHITE=0xFFFFFFFF,RED=0xFFA63827;
+    // Window colours are independent of the light, printable PDF palette.
+    boolean dark;
+    int PAPER=Art.PAPER,INK=Art.INK,GREEN=Art.GREEN,MUTED=Art.MUTED,PALE=Art.PALE;
+    int GAP_INK=Art.GAP_INK,GAP_PAPER=Art.GAP_PAPER,SURFACE=Color.WHITE,BASE=0xFFEDEEE6;
+    int LINE=0xFFDCDFD4,ON_ACCENT=0xFFFFFFFF,RED=0xFFA63827;
     static final String[] SORT={"Recently added","Title A–Z","Author A–Z","Reading first","Missing first","Complete first"};
     static final ExecutorService TASKS=Executors.newSingleThreadExecutor();
     Shelf db;
@@ -39,6 +44,11 @@ public class MainActivity extends Activity {
     TextView noMatch,online,helper,volLabel,removeCover;
     TextView setCount;
     Switch complete;
+    EditText total,publisher,paid,currency;
+    String lastEdition,autoTotal="",autoPublisher="";
+    final LibraryViews library=new LibraryViews(this);
+    int layoutMode,coverSize;
+    long page;
     TextView languageButton,editionButton,volumeHeading,nextButton;
     LinearLayout blackBooks;
     String language="",edition="";
@@ -54,7 +64,16 @@ public class MainActivity extends Activity {
     };
 
     @Override public void onCreate(Bundle state){
+        int theme=getPreferences(0).getInt("theme",0);
+        dark=theme==2||theme==0&&(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        if(dark){
+            setTheme(R.style.BooknestDark);
+            PAPER=0xFF101D19;INK=0xFFEAF4EB;MUTED=0xFFADC2B6;GREEN=0xFF88DBAF;
+            ON_ACCENT=0xFF0F3328;PALE=0xFF203E33;BASE=0xFF23352E;SURFACE=0xFF192B24;
+            LINE=0xFF3B5045;GAP_PAPER=0xFF503420;GAP_INK=0xFFFFCE90;RED=0xFFFFA18D;
+        }
         super.onCreate(state);
+        layoutMode=getPreferences(0).getInt("layout",0);coverSize=getPreferences(0).getInt("size",1);
         db=new Shelf(this);
         setupCatalog();
         root=column();root.setBackgroundColor(PAPER);
@@ -87,16 +106,25 @@ public class MainActivity extends Activity {
             }
         }
         home();
+        if(state!=null){
+            long restorePage=state.getLong("page");
+            if(restorePage==-1)library.stats();
+            else for(Title t:all)if(t.id==restorePage){library.details(t,state.getInt("range"));break;}
+        }
     }
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
         out.putString("query",search);out.putInt("filter",filter);
-        out.putInt("scroll",editing?scrollPos:grid==null?0:grid.getFirstVisiblePosition());
+        out.putInt("scroll",grid==null||editing?scrollPos:grid.getFirstVisiblePosition());
+        out.putLong("page",page);out.putInt("range",library.range);
         out.putBoolean("editing",editing);
         out.putBoolean("scanning",scan!=null);
         if(editing){
             out.putString("synopsis",value(synopsis));out.putLong("id",editId);out.putString("name",value(name));out.putString("author",value(author));
             out.putString("isbn",value(isbn));out.putString("vol",value(volumes));out.putInt("status",status);out.putBoolean("complete",complete.isChecked());
+            out.putString("target",value(total));out.putString("publisher",value(publisher));
+            out.putString("paid",value(paid));out.putString("currency",value(currency));
+            out.putString("autoTotal",autoTotal);out.putString("autoPublisher",autoPublisher);
             out.putString("language",language);out.putString("edition",edition);
             out.putBoolean("manga",manga);out.putByteArray("image",image);out.putInt("formY",form.getScrollY());
         }
@@ -110,6 +138,7 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){
         if(editing)cancel();
         else if(scan!=null)scan.cancel(this);
+        else if(page!=0)home();
         else super.onBackPressed();
     }
     void hideKeyboard(){
@@ -138,7 +167,7 @@ public class MainActivity extends Activity {
         if(border!=0)d.setStroke(dp(1),border);return d;
     }
     void touch(View v,int color,int radius,int border,Runnable fn){
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33135340),bg(color,radius,border),bg(WHITE,radius,0)));
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33135340),bg(color,radius,border),bg(ON_ACCENT,radius,0)));
         v.setOnClickListener(x->fn.run());v.setFocusable(true);
         v.setAccessibilityDelegate(new View.AccessibilityDelegate(){
             @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
@@ -150,10 +179,10 @@ public class MainActivity extends Activity {
         Drawable d=getDrawable(res).mutate();d.setTint(color);return d;
     }
     TextView button(String str,boolean primary,int res,Runnable fn){
-        TextView v=text(str,15,primary?WHITE:GREEN,HEAD);v.setGravity(Gravity.CENTER);
-        if(res!=0){v.setCompoundDrawablesRelativeWithIntrinsicBounds(icon(res,primary?WHITE:GREEN),null,null,null);v.setCompoundDrawablePadding(dp(6));}
+        TextView v=text(str,15,primary?ON_ACCENT:GREEN,HEAD);v.setGravity(Gravity.CENTER);
+        if(res!=0){v.setCompoundDrawablesRelativeWithIntrinsicBounds(icon(res,primary?ON_ACCENT:GREEN),null,null,null);v.setCompoundDrawablePadding(dp(6));}
         v.setPadding(dp(14),dp(10),dp(14),dp(10));v.setMinHeight(dp(48));
-        touch(v,primary?GREEN:WHITE,15,primary?0:LINE,fn);
+        touch(v,primary?GREEN:SURFACE,15,primary?0:LINE,fn);
         return v;
     }
     ImageView action(int res,String desc,Runnable fn){
@@ -169,8 +198,8 @@ public class MainActivity extends Activity {
     }
     EditText field(String hint,String current,int max){
         EditText v=new EditText(this);v.setSingleLine(true);v.setHint(hint);v.setContentDescription(hint);
-        v.setTextSize(16);v.setTextColor(INK);v.setHintTextColor(0xFF758077);
-        v.setBackground(bg(WHITE,14,LINE));v.setPadding(dp(14),dp(11),dp(14),dp(11));
+        v.setTextSize(16);v.setTextColor(INK);v.setHintTextColor(dark?MUTED:0xFF758077);
+        v.setBackground(bg(SURFACE,14,LINE));v.setPadding(dp(14),dp(11),dp(14),dp(11));
         v.setMinHeight(dp(50));v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
         v.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         v.setText(current);v.setSelection(v.length());
@@ -178,7 +207,7 @@ public class MainActivity extends Activity {
     }
     static String value(EditText v){return v.getText().toString().trim();}
     LinearLayout options(String[] items,int selected,Consumer<Integer> pick){
-        LinearLayout box=row();box.setBackground(bg(0xFFEDEEE6,16,0));box.setPadding(dp(3),dp(3),dp(3),dp(3));
+        LinearLayout box=row();box.setBackground(bg(BASE,16,0));box.setPadding(dp(3),dp(3),dp(3),dp(3));
         for(int i=0;i<items.length;i++){
             int idx=i;
             TextView v=text(items[i],14,INK,HEAD);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(44));
@@ -189,7 +218,7 @@ public class MainActivity extends Activity {
     void choose(LinearLayout box,int selected){
         for(int j=0;j<box.getChildCount();j++){
             TextView v=(TextView)box.getChildAt(j);v.setSelected(j==selected);
-            v.setTextColor(j==selected?WHITE:MUTED);v.setBackground(bg(j==selected?GREEN:0,13,0));
+            v.setTextColor(j==selected?ON_ACCENT:MUTED);v.setBackground(bg(j==selected?GREEN:0,13,0));
         }
     }
     void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
@@ -197,7 +226,7 @@ public class MainActivity extends Activity {
     void message(String title,String msg){dialog(title).setMessage(msg).setPositiveButton("OK",null).show();}
     void reset(){
         if(lookupPanel!=null){lookupPanel.stop();lookupPanel=null;}
-        hideKeyboard();root.removeAllViews();
+        page=0;hideKeyboard();root.removeAllViews();
         body=column();body.setPadding(dp(20),dp(5),dp(20),0);
         add(root,body,MATCH_PARENT,MATCH_PARENT,0);
     }
@@ -233,7 +262,12 @@ public class MainActivity extends Activity {
         }
         LinearLayout summary=row();LinearLayout numbers=column();
         add(numbers,text("My shelf",31,INK,SERIF),MATCH_PARENT,WRAP_CONTENT,0);
-        add(numbers,caption(Shelf.stats(all)),MATCH_PARENT,WRAP_CONTENT,5);
+        TextView stats=text(Shelf.stats(all),14,GREEN,HEAD);
+        stats.setCompoundDrawablesRelativeWithIntrinsicBounds(icon(R.drawable.chart,GREEN),null,null,null);
+        stats.setCompoundDrawablePadding(dp(6));
+        add(numbers,stats,MATCH_PARENT,WRAP_CONTENT,4);
+        numbers.setContentDescription(Shelf.stats(all)+", view statistics");
+        touch(numbers,0,10,0,library::stats);
         add(summary,numbers,0,WRAP_CONTENT,0);gap(summary,4);
         add(summary,button("Add title",true,R.drawable.plus,this::newTitle),WRAP_CONTENT,WRAP_CONTENT,0);
         add(body,summary,MATCH_PARENT,WRAP_CONTENT,16);
@@ -244,6 +278,7 @@ public class MainActivity extends Activity {
         query.setCompoundDrawablePadding(dp(8));query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((v,k,e)->{hideKeyboard();return true;});
         add(find,query,0,WRAP_CONTENT,0);gap(find,4);
+        add(find,action(R.drawable.layout,"Shelf appearance",library::appearance),44,48,0);
         add(find,action(R.drawable.sort,"Sort shelf",this::sortMenu),48,48,0);
         add(body,find,MATCH_PARENT,WRAP_CONTENT,17);
         add(body,options(new String[]{"All","Manga","Books"},filter,i->{filter=i;refresh();hideKeyboard();}),MATCH_PARENT,WRAP_CONTENT,11);
@@ -254,12 +289,17 @@ public class MainActivity extends Activity {
             edit(t,null);lookupPanel.explicit();
         });
         add(body,online,MATCH_PARENT,WRAP_CONTENT,10);
-        grid=new GridView(this);
-        grid.setNumColumns(Math.max(2,getResources().getConfiguration().screenWidthDp/174));
-        grid.setHorizontalSpacing(dp(16));grid.setVerticalSpacing(dp(23));grid.setVerticalScrollBarEnabled(false);
-        grid.setPadding(0,dp(4),0,dp(32));grid.setClipToPadding(false);
+        grid=layoutMode==2?new LibraryViews.Bookcase(this):new GridView(this);
+        int width=getResources().getConfiguration().screenWidthDp;
+        int columns=coverSize==0?Math.max(3,width/115):coverSize==1?Math.max(2,width/174):Math.max(1,width/256);
+        grid.setNumColumns(layoutMode==1?1:columns);
+        grid.setHorizontalSpacing(dp(layoutMode==2?0:coverSize==0?10:16));
+        grid.setVerticalSpacing(dp(layoutMode==2?0:layoutMode==1?10:21));grid.setVerticalScrollBarEnabled(false);
+        if(layoutMode!=2)grid.setPadding(0,dp(4),0,dp(32));
+        grid.setClipToPadding(false);
         grid.setSelector(new ColorDrawable(0x14000000));grid.setAdapter(new Cards());
-        grid.setOnItemClickListener((parent,v,i,id)->edit(shown.get(i),null));
+        grid.setOnItemClickListener((parent,v,i,id)->library.details(shown.get(i),0));
+        grid.setOnItemLongClickListener((parent,v,i,id)->{edit(shown.get(i),null);return true;});
         add(body,grid,MATCH_PARENT,0,15);
         watch(query,()->{search=query.getText().toString();refresh();});
         refresh();grid.setSelection(scrollPos);root.requestFocus();
@@ -295,6 +335,7 @@ public class MainActivity extends Activity {
             heights.clear();super.notifyDataSetChanged();
         }
         public View getView(int i,View existing,ViewGroup parent){
+            if(layoutMode!=0)return library.alternateCard(getItem(i),existing);
             int width=grid.getColumnWidth(),count=Math.max(1,grid.getNumColumns());
             if(width!=measuredWidth||count!=columns){
                 measuredWidth=width;columns=count;heights.clear();
@@ -343,11 +384,13 @@ public class MainActivity extends Activity {
                 badge.setPadding(dp(8),dp(5),dp(8),dp(5));
                 add(badges,badge,WRAP_CONTENT,WRAP_CONTENT,0);
                 add(card,badges,MATCH_PARENT,WRAP_CONTENT,8);
+                add(card,new LibraryViews.Meter(MainActivity.this),MATCH_PARENT,WRAP_CONTENT,7);
             }else card=existing;
             ((TextView)card.getChildAt(1)).setText(t.name);
             ((TextView)card.getChildAt(2)).setText(t.author.isEmpty()?t.kind():t.author);
             TextView print=(TextView)card.getChildAt(3);
             print.setText(t.printing());print.setVisibility(t.printing().isEmpty()?View.GONE:View.VISIBLE);
+            ((LibraryViews.Meter)card.getChildAt(6)).bind(t);
             String gaps=t.missingLabel();
             String marker=t.complete?"Complete":gaps;
             TextView owned=(TextView)card.getChildAt(4);
@@ -355,7 +398,7 @@ public class MainActivity extends Activity {
             owned.setText(marker.isEmpty()?"":t.label());
             LinearLayout badges=(LinearLayout)card.getChildAt(5);
             TextView label=(TextView)badges.getChildAt(0),badge=(TextView)badges.getChildAt(1);
-            badge.setTextColor(t.complete?WHITE:GAP_INK);
+            badge.setTextColor(t.complete?ON_ACCENT:GAP_INK);
             badge.setBackground(bg(t.complete?GREEN:GAP_PAPER,8,0));
             badge.setText(marker);badge.setVisibility(marker.isEmpty()?View.GONE:View.VISIBLE);
             label.setText((marker.isEmpty()?t.label()+"  ·  ":"")+Shelf.STATES[t.status]);
@@ -364,8 +407,8 @@ public class MainActivity extends Activity {
             badges.setOrientation(stack?VERTICAL:HORIZONTAL);
             LayoutParams spacing=(LayoutParams)badge.getLayoutParams();
             spacing.setMarginStart(stack?0:dp(5));spacing.topMargin=stack?dp(4):0;
-            label.setTextColor(t.manga()?GREEN:0xFF84452E);
-            label.setBackground(bg(t.manga()?PALE:0xFFF8E5D2,8,0));
+            label.setTextColor(t.manga()?GREEN:dark?GAP_INK:0xFF84452E);
+            label.setBackground(bg(t.manga()?PALE:dark?GAP_PAPER:0xFFF8E5D2,8,0));
             card.setContentDescription(t.description()+(gaps.isEmpty()?"":" · "+gaps));return card;
         }
     }
@@ -376,7 +419,7 @@ public class MainActivity extends Activity {
     }
     String initial;
     String draft(){
-        return language+"\n"+edition+"\n"+value(synopsis)+"\n"+value(name)+"\n"+value(author)+"\n"+value(isbn)+"\n"+manga+"\n"+value(volumes)+"\n"+status+"\n"+complete.isChecked()+"\n"+Arrays.hashCode(image);
+        return value(total)+"\n"+value(publisher)+"\n"+value(paid)+"\n"+value(currency)+"\n"+language+"\n"+edition+"\n"+value(synopsis)+"\n"+value(name)+"\n"+value(author)+"\n"+value(isbn)+"\n"+manga+"\n"+value(volumes)+"\n"+status+"\n"+complete.isChecked()+"\n"+Arrays.hashCode(image);
     }
     void leaveEditor(){if(scan!=null)scan.show(this);else home();}
     void cancel(){
@@ -473,6 +516,15 @@ public class MainActivity extends Activity {
         add(block,blackBooks,MATCH_PARENT,WRAP_CONTENT,8);
         volLabel=caption("");add(block,volLabel,MATCH_PARENT,WRAP_CONTENT,6);
         if(editId==0&&saved==null&&manga&&isBlackTitle(item.name))edition=Shelf.BLACK;
+        lastEdition=edition;
+        autoTotal=saved==null?"":saved.getString("autoTotal","");
+        autoPublisher=saved==null?"":saved.getString("autoPublisher","");
+        LinearLayout targetRow=row();
+        add(targetRow,text("Total in this edition",14,INK,HEAD),0,WRAP_CONTENT,0);
+        total=field("Unknown",saved==null?(item.total==0?"":String.valueOf(item.total)):saved.getString("target",""),5);
+        total.setInputType(InputType.TYPE_CLASS_NUMBER);total.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789"));total.setContentDescription("Total in this edition");
+        add(targetRow,total,116,WRAP_CONTENT,0);add(block,targetRow,MATCH_PARENT,WRAP_CONTENT,10);
+        watch(total,this::showCount);
         watch(volumes,this::showCount);refreshPrinting();
         add(fields,block,MATCH_PARENT,WRAP_CONTENT,0);
         complete=new Switch(this);
@@ -492,6 +544,19 @@ public class MainActivity extends Activity {
         helper=caption("Use an ISBN for a specific printed volume or edition.");
         add(fields,helper,MATCH_PARENT,WRAP_CONTENT,8);
         add(fields,button("Look up ISBN",false,R.drawable.search,this::lookup),MATCH_PARENT,WRAP_CONTENT,10);
+        label(fields,"Publisher");
+        publisher=field("Publisher (optional)",saved==null?item.publisher:saved.getString("publisher",""),120);
+        add(fields,publisher,MATCH_PARENT,WRAP_CONTENT,6);
+        label(fields,"Total paid for this title (optional)");
+        LinearLayout cost=row();
+        paid=field("Amount",saved==null?(item.paid<0?"":java.math.BigDecimal.valueOf(item.paid,2).toPlainString()):saved.getString("paid",""),12);
+        paid.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        String unit=item.currency.isEmpty()?getPreferences(0).getString("currency","EUR"):item.currency;
+        currency=field("Currency",saved==null?unit:saved.getString("currency",unit),3);
+        currency.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        add(cost,paid,0,WRAP_CONTENT,0);gap(cost,8);add(cost,currency,92,WRAP_CONTENT,0);
+        add(fields,cost,MATCH_PARENT,WRAP_CONTENT,6);
+        add(fields,caption("Included in backups and statistics only."),MATCH_PARENT,WRAP_CONTENT,5);
         label(fields,"Description");
         synopsis=field("Description (optional)","",12000);
         synopsis.setSingleLine(false);
@@ -533,6 +598,10 @@ public class MainActivity extends Activity {
         return v;
     }
     void refreshPrinting(){
+        boolean black=Shelf.BLACK.equals(edition);
+        if(!edition.equals(lastEdition)){lastEdition=edition;autoTotal="";total.setText("");}
+        total.setEnabled(!black);
+        if(black&&!value(total).equals("6"))total.setText("6");
         languageButton.setText(language.isEmpty()?"Not set":language);
         editionButton.setText(edition.isEmpty()?"Standard":edition);
         languageButton.setContentDescription("Language, "+languageButton.getText());
@@ -618,6 +687,7 @@ public class MainActivity extends Activity {
     void showCount(){
         BitSet set=new BitSet();
         boolean black=Shelf.BLACK.equals(edition);
+        int target=value(total).isEmpty()?0:Integer.parseInt(value(total));
         if(!manga&&value(volumes).isEmpty()){
             volLabel.setText("Leave blank for one standalone book.");volLabel.setTextColor(MUTED);
             nextButton.setEnabled(true);nextButton.setAlpha(1f);return;
@@ -625,22 +695,29 @@ public class MainActivity extends Activity {
         try{
             set=Shelf.physical(value(volumes),edition);
             int n=set.cardinality();
-            String gaps=Shelf.missingLabel(set,edition);
+            String gaps=Shelf.missingLabel(set,edition,target);
             String summary=!manga?n+(n==1?" part":" parts")+"  ·  Enter part numbers or ranges":Shelf.paired(edition)
                 ?(black?n+" of 6 books":n+(n==1?" book":" books"))+"  ·  Original volumes "+Shelf.originals(set)
                 :n+(n==1?" volume":" volumes")+(gaps.isEmpty()?"  ·  Use ranges like 1–4, 6":"");
+            if(target>0)summary=Shelf.regularCount(set)+"/"+target+" owned"+(set.get(0)?" + vol. 0":"")
+                +(Shelf.paired(edition)?" · Original volumes "+Shelf.originals(set):"")
+                +(value(total).equals(autoTotal)?" · MangaDex, check edition":"");
             volLabel.setText(summary+(gaps.isEmpty()?"":"\n"+gaps));
             volLabel.setTextColor(MUTED);
+            if(target>0&&set.length()-1>target){
+                volLabel.setText("Increase the total to include the highest number you own.");
+                volLabel.setTextColor(RED);
+            }
         }catch(IllegalArgumentException ex){
             volLabel.setText(volumeError());volLabel.setTextColor(RED);
         }
         if(black)for(int i=0;i<6;i++){
             TextView chip=(TextView)blackBooks.getChildAt(i*2);
             boolean on=set.get(i+1);
-            chip.setSelected(on);chip.setTextColor(on?WHITE:GREEN);
-            chip.setBackground(bg(on?GREEN:WHITE,12,on?0:LINE));
+            chip.setSelected(on);chip.setTextColor(on?ON_ACCENT:GREEN);
+            chip.setBackground(bg(on?GREEN:SURFACE,12,on?0:LINE));
         }
-        boolean canNext=!black||set.length()<=6;
+        boolean canNext=target==0||set.length()<=target;
         nextButton.setEnabled(canNext);nextButton.setAlpha(canNext?1f:.45f);
     }
     void nextVolume(){
@@ -664,6 +741,21 @@ public class MainActivity extends Activity {
             if(numbers.length()>2000)throw new IllegalArgumentException();
             if(manga)t.volumes=numbers;else t.parts=numbers;
         }catch(IllegalArgumentException ex){problem(volumes,volumeError());return;}
+        if(!value(total).isEmpty()){
+            t.total=Integer.parseInt(value(total));
+            if(t.total==0){problem(total,"Enter a positive total or leave blank");return;}
+            if(!t.numbered()){problem(volumes,"Enter the part numbers you own");return;}
+            if(Shelf.parse(t.numbers()).length()-1>t.total){problem(total,"Total must include the highest owned number");return;}
+        }
+        t.publisher=value(publisher);
+        if(!value(paid).isEmpty()){
+            String amount=value(paid).replace(',','.');
+            if(!amount.matches("[0-9]{1,9}([.][0-9]{1,2})?")){problem(paid,"Use an amount like 29.90");return;}
+            t.paid=new java.math.BigDecimal(amount).movePointRight(2).longValueExact();
+            t.currency=value(currency).toUpperCase(Locale.ROOT);
+            if(!t.currency.matches("[A-Z]{3}")){problem(currency,"Use a code like EUR or USD");return;}
+            getPreferences(0).edit().putString("currency",t.currency).apply();
+        }
         t.complete=complete.isChecked();
         if(t.complete&&!t.missingLabel().isEmpty()){
             dialog("There’s a gap in this set").setMessage(t.missingLabel()+". Edit the numbers or turn off Collection complete to save.")
@@ -838,7 +930,7 @@ public class MainActivity extends Activity {
         });
     }
     void menu(){
-        dialog("Booknest").setItems(new String[]{"Save backup","Restore backup","Book search","Paste list","About Booknest"},(d,i)->{
+        dialog("Booknest").setItems(new String[]{"Save backup","Restore backup","Book search","Paste list","Statistics","Shelf appearance","About Booknest"},(d,i)->{
             if(i==0){
                 if(all.isEmpty()){toast("Add a title before backing up");return;}
                 launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
@@ -847,7 +939,9 @@ public class MainActivity extends Activity {
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.11").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else if(i==4)library.stats();
+            else if(i==5)library.appearance();
+            else dialog("Booknest 1.12").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){

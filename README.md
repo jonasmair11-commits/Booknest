@@ -1,10 +1,28 @@
 # Booknest for Android
 
-Booknest 1.11 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
+Booknest 1.12 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
 
 ## Updating your Android app
 
 Ask Codex to build a signed update over the latest release. Download the new APK on your phone, open it and choose **Update**. Android keeps the existing shelf for a compatible upgrade. You can also save a separate collection backup through **⋮ → Save backup**. If Android reports a signing conflict, stop and check which build is installed. Uninstalling clears local data.
+
+## Shelf appearance and title details
+
+Tap the grid icon beside search or use **⋮ → Shelf appearance**. Choose **Grid**, **List** or **Wood**, a cover size and **System**, **Light** or **Dark**. Tap **Apply** to remember your choices. The display theme leaves printable PDFs unchanged.
+
+Tap a cover to open its details. Tap **Edit**, or long-press a cover on the shelf to go straight to editing. A series page shows the numbers you own in green and missing ones in grey. Tap a number to add or remove it in the editor, review your changes and tap **Save**.
+
+## Tracking progress
+
+Enter **Total in this edition** for a book series or manga. If you have 1–8 of 12, the shelf shows **8/12 owned** and **Missing 9–12**. The total is the number of physical copies in the edition, starting at 1. Volume zero counts as an extra copy. Progress appears in text and PDF exports. Completion and reading status remain separate choices.
+
+When you choose a completed series from MangaDex, Booknest can fill a blank standard-edition total from its final volume number. Check it against your language and edition. Black Edition uses six physical books automatically. For other combined editions, enter the physical total yourself. To update an existing entry, edit its total or run a title lookup. Leave it blank for an unknown total. Scanning a higher number than a saved total shows a warning before clearing the outdated total.
+
+## Statistics
+
+Tap the counts under **My shelf** or choose **⋮ → Statistics**. The totals cover the whole shelf. Series counts include manga and books with part numbers. Completion percentage uses the manual switch across all titles. The page also counts known full sets, missing copies and reading states, and ranks author credits and publishers by physical copies.
+
+To track spending, enter the total paid for each title and a three-letter currency code. Booknest remembers the last currency used and adds each currency separately. Update that amount as you acquire more copies. Prices appear in statistics and private backups only. Monthly additions count titles still on your shelf, starting with new entries in 1.12. Older entries have no recorded month and are excluded from the chart.
 
 ## Tracking a book series
 
@@ -18,7 +36,7 @@ Open a manga or book, turn on **Collection complete** below the numbers you own,
 
 On **My shelf**, look for the green **Complete** badge or choose **Complete first** in the sort menu. PDFs, text lists and backups include your selection. Exports still put titles with gaps first.
 
-If there’s a gap between your first and last copies, the editor asks you to correct the list or save with the switch off. A shelf scan that introduces a gap warns you in review and clears the badge when saved. Booknest leaves it up to you to decide when you own the full set, even after filling the last gap.
+If there’s a known missing number, the editor asks you to correct the list or save with the switch off. A shelf scan that introduces a gap warns you in review and clears the badge when saved. Booknest leaves it up to you to decide when you own the full set, even after filling the last gap.
 
 ## Finding missing volumes
 
@@ -26,7 +44,7 @@ Tap the sort icon beside **Search my shelf** and choose **Missing first**. Bookn
 
 PDFs, shared text lists and copied lists always use this order for your entire collection, regardless of the current shelf sort or filter. Text lists also show the missing numbers. Backup order stays unchanged.
 
-On **My shelf** and in **Send PDF with covers**, an amber badge lists gaps between your first and last owned volumes or book parts. If you have `1–2, 4–5`, you’ll see **Missing 3**. A run of `4–7` has no gaps. For Black Edition and other 2-in-1 editions, the badge uses physical book numbers. Tap the title to see the full list and edit your volumes. The badge updates when you save or merge a shelf scan.
+On **My shelf** and in **Send PDF with covers**, an amber badge lists every missing number from 1 through the total. Without a total, it lists gaps between your first and last owned copies. If you have `1–2, 4–5`, you’ll see **Missing 3**. With no total, a run of `4–7` has no gaps. For Black Edition and other 2-in-1 editions, the badge uses physical book numbers. Tap the title to see the full list and edit your volumes. The badge updates when you save or merge a shelf scan.
 
 ## Scanning a row of books
 
@@ -81,14 +99,14 @@ For books and ISBNs, Booknest searches [Open Library](https://openlibrary.org/de
 
 Title or ISBN searches go to those services over HTTPS. Visible candidate covers may be fetched for comparison. Opening a saved record does not trigger a lookup. The private SQLite response cache keeps searches for seven days, empty results for six hours and work details and covers for 30 days, subject to eviction (180 entries or 18 MiB). Saved titles, descriptions and covers are stored separately and remain available offline. Backups include descriptions. Text and PDF shares omit descriptions and ISBNs.
 
-Version 1.11 upgrades 1.0 through 1.10 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
+Version 1.12 upgrades 1.0 through 1.11 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
 
 ## Using Booknest
 
 - Choose **Add your first title**. Select Manga or Book, add the title, then tap Save. You can also choose a cover from the Android file picker.
 - For manga, enter owned volumes as a list, such as `1-4, 6, 8-10`. Overlaps count once. **+ Next** adds the number after the highest one. Store one series per entry. Status applies to the whole entry.
 - Scroll down to Scan. Take or select a clear photo of a 978 or 979 ISBN barcode. Recognition runs on the phone. For online autofill, tap **Look up ISBN**. This searches the catalogues for that edition. Review results before saving. For manga, adjust the title and owned volumes manually when adding a series.
-- Tap any cover to edit it. Use the share icon to send a dated copy of the entire shelf, including authors, reading status and volume numbers. PDFs also include covers and any missing volumes or book parts. Search and filters do not limit sharing. A friend can read a PDF or message without Booknest. Send another snapshot after changes.
+- Tap any cover for details or long-press it to edit. Use the share icon to send a dated copy of the entire shelf, including authors, reading status and volume numbers. PDFs also include covers and any missing volumes or book parts. Search and filters do not limit sharing. A friend can read a PDF or message without Booknest. Send another snapshot after changes.
 - PDF exports and suggested backup names use the phone’s local date and 24-hour time, such as `Booknest - 2026-12-16 - 19-30.pdf` and `Booknest - 2026-12-16 - 19-30.json`. Additional PDFs shared in the same minute get a suffix such as ` (2)` so each copy stays separate.
 - In the three-dot menu use **Save backup** and choose a location outside the app, such as Drive or Downloads. Backups are plain JSON including any covers and ISBNs. Keep them private. Restoring replaces the current shelf. The previous browser version also offers **Save Android backup** beneath a nonempty personal shelf.
 - The collection lives on one phone. Uninstalling or clearing app data removes it. Back up before changing devices, reinstalling or moving to a build signed with another key.
@@ -107,7 +125,7 @@ Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Configure ANDROID_HO
 Keep the original signing identity separate from Git and any public downloads. The app ID must stay `app.booknest.shelf`. Increase both `versionCode` and `versionName` in `app/build.gradle` for each release. Test first. Then run the update script with the previous signed APK and an output directory.
 
 ```sh
-tools/build-update.sh ../output/Booknest-1.10.apk ../output
+tools/build-update.sh ../output/Booknest-1.11.apk ../output
 ```
 
 The script verifies the previous certificate and package, requires a higher version code and checks the signed output before copying it. The original workspace uses SDK tools in `../work/tools` and signing files in `../work/sign`. On a fresh Linux environment restore the private signing directory outside the checkout, set `BOOKNEST_SIGN_DIR` to the directory containing `booknest.jks` and `pass`, and set `ANDROID_HOME` to the SDK root. Use the Gradle release output in that environment.

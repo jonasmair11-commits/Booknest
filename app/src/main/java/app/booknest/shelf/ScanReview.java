@@ -41,7 +41,7 @@ final class ScanReview {
         LinearLayout content=a.column();
         content.setGravity(Gravity.CENTER);
         a.add(content,new ProgressBar(a),56,56,0);
-        a.add(content,a.text("Reading spines…",25,INK,SERIF),WRAP_CONTENT,WRAP_CONTENT,20);
+        a.add(content,a.text("Reading spines…",25,a.INK,SERIF),WRAP_CONTENT,WRAP_CONTENT,20);
         a.add(content,a.caption("Checking both directions on this device."),WRAP_CONTENT,WRAP_CONTENT,10);
         a.add(content,a.button("Cancel",false,0,()->cancel(a)),WRAP_CONTENT,WRAP_CONTENT,20);
         a.add(a.body,content,MATCH_PARENT,0,0);
@@ -105,6 +105,7 @@ final class ScanReview {
         Title existing;
         String note="",combined="";
         boolean blocked,complete;
+        int total;
         Change block(String why){blocked=true;note=why;return this;}
     }
 
@@ -133,8 +134,13 @@ final class ScanReview {
             if(volumes.isEmpty())return change.block("Already on your shelf");
             change.note="Add "+(!old.manga()?"parts ":Shelf.paired(old.edition)?"books ":"vol. ")+Shelf.compact(volumes)+" to your series";
             owned.or(volumes);change.combined=Shelf.compact(owned);
+            change.total=old.total>0?old.total:t.total;
+            if(change.total>0&&owned.length()-1>change.total){
+                change.total=0;
+                change.note+=" · Exceeds total, will clear the total";
+            }
             if(old.complete||t.complete){
-                change.complete=Shelf.missing(owned).isEmpty();
+                change.complete=Shelf.missingNumbers(owned,Shelf.BLACK.equals(old.edition)?6:change.total).isEmpty();
                 if(!change.complete)change.note+=" · Gap in set, will clear Complete";
             }
             if(change.combined.length()>2000)return change.block("Volume list is too long");
@@ -150,7 +156,7 @@ final class ScanReview {
             if(rows.get(index).needsVolumes){
                 Title copy=new Title();copy.name=t.name;copy.language=t.language;copy.edition=t.edition;
                 copy.author=t.author;copy.isbn=t.isbn;copy.synopsis=t.synopsis;
-                copy.volumes="1";t=copy;
+                copy.publisher=t.publisher;copy.volumes="1";t=copy;
             }
         }
         a.edit(t,null);
@@ -197,11 +203,11 @@ final class ScanReview {
                     Integer.parseInt(MainActivity.value(count)),edition);
                 result[0]=range;
                 preview.setText((paired?"Books ":"Volumes ")+range);
-                preview.setTextColor(GREEN);
+                preview.setTextColor(a.GREEN);
             }catch(IllegalArgumentException ex){
                 result[0]="";
                 preview.setText(Shelf.BLACK.equals(edition)?"Use Black Edition books 1–6.":"Enter positive numbers up to 99999.");
-                preview.setTextColor(MainActivity.RED);
+                preview.setTextColor(a.RED);
             }
         };
         a.watch(first,update);a.watch(count,update);update.run();
@@ -219,6 +225,7 @@ final class ScanReview {
 
     private void setNumbers(MainActivity a,Suggestion row,String numbers){
         if(row.title.parts.isEmpty())row.title.volumes=numbers;else row.title.parts=numbers;
+        if(row.title.total>0&&Shelf.parse(numbers).length()-1>row.title.total)row.title.total=0;
         row.estimated=false;row.checked=row.checked||!row.unconfirmed;row.uncertain=false;row.needsVolumes=false;
         show(a);
     }
@@ -233,7 +240,7 @@ final class ScanReview {
         List<Title> library=a.db.all();
         LinearLayout bar=a.row();
         a.add(bar,a.action(R.drawable.back,"Cancel scan",()->cancel(a)),48,48,0);
-        a.add(bar,a.text(pasted?"Review list":"Review scan",22,INK,SERIF),0,WRAP_CONTENT,0);
+        a.add(bar,a.text(pasted?"Review list":"Review scan",22,a.INK,SERIF),0,WRAP_CONTENT,0);
         TextView save=a.button("",true,0,()->save(a));
         a.add(bar,save,WRAP_CONTENT,WRAP_CONTENT,0);
         a.add(a.body,bar,MATCH_PARENT,62,0);
@@ -241,7 +248,7 @@ final class ScanReview {
         LinearLayout list=a.column();list.setPadding(0,a.dp(4),0,a.dp(24));
         scrollView.addView(list);a.add(a.body,scrollView,MATCH_PARENT,0,0);
         if(rows.isEmpty()){
-            a.add(list,a.text("No clear titles found",23,INK,SERIF),MATCH_PARENT,WRAP_CONTENT,20);
+            a.add(list,a.text("No clear titles found",23,a.INK,SERIF),MATCH_PARENT,WRAP_CONTENT,20);
             a.add(list,a.caption("Move closer and keep one row in the frame. Avoid glare on shiny covers."),MATCH_PARENT,WRAP_CONTENT,9);
             a.add(list,a.button("Try another photo",true,R.drawable.camera,()->{a.home();a.scanShelf();}),MATCH_PARENT,WRAP_CONTENT,22);
         }else{
@@ -275,7 +282,7 @@ final class ScanReview {
             int index=i;
             Suggestion row=rows.get(i);
             if(row.unconfirmed&&!reviewHeading){
-                a.add(list,a.text("Needs review",20,INK,SERIF),MATCH_PARENT,WRAP_CONTENT,22);
+                a.add(list,a.text("Needs review",20,a.INK,SERIF),MATCH_PARENT,WRAP_CONTENT,22);
                 a.add(list,a.caption("These lines may be names or other text. Tap to check a match or correct a title."),MATCH_PARENT,WRAP_CONTENT,5);
                 reviewHeading=true;
             }
@@ -284,7 +291,7 @@ final class ScanReview {
             if(row.needsVolumes)change.block(row.alternatives!=null?"Tap to choose a match and enter numbers":"Tap to enter book numbers");
             if(change.blocked)row.checked=false;
             LinearLayout card=a.row();
-            card.setBackground(a.bg(MainActivity.WHITE,16,MainActivity.LINE));
+            card.setBackground(a.bg(a.SURFACE,16,a.LINE));
             CheckBox tick=new CheckBox(a);
             tick.setContentDescription("Include "+t.name);
             tick.setChecked(row.checked);tick.setEnabled(!change.blocked);
@@ -304,12 +311,13 @@ final class ScanReview {
                 crop.setMaxHeight(a.dp(40));
                 a.add(info,crop,MATCH_PARENT,WRAP_CONTENT,0);
             }
-            a.add(info,a.text(t.name,17,INK,HEAD),MATCH_PARENT,WRAP_CONTENT,row.preview==null?0:6);
+            a.add(info,a.text(t.name,17,a.INK,HEAD),MATCH_PARENT,WRAP_CONTENT,row.preview==null?0:6);
             if(!t.author.isEmpty())a.add(info,a.caption(t.author),MATCH_PARENT,WRAP_CONTENT,3);
             String summary;
             try{summary=row.needsVolumes?"Manga":t.label();}
             catch(IllegalArgumentException ex){summary="Books "+t.volumes;}
             if(!t.printing().isEmpty())summary+=" · "+t.printing();
+            if(change.existing==null&&!row.needsVolumes&&!t.progress().isEmpty())summary+=" · "+t.progress();
             if(change.existing==null?t.complete:change.complete)summary+=" · Collection complete";
             if(!row.unconfirmed||t.numbered()||!t.printing().isEmpty())
                 a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
@@ -326,13 +334,13 @@ final class ScanReview {
                     detail+=row.observed.isEmpty()?" · Assumed start at 1":" · Estimated range";
                     if(!row.observed.isEmpty())detail+="\nRead on spines · "+row.observed;
                 }else if(row.uncertain)detail+=" · Check numbers";
-                a.add(info,a.text(detail,13,row.uncertain?0xFF90451B:MUTED,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
+                a.add(info,a.text(detail,13,row.uncertain?a.GAP_INK:a.MUTED,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
                 if(note.equals("Check this match"))note="";
                 a.add(info,a.button("Adjust range",false,0,()->{
                     scroll=scrollView.getScrollY();adjustRange(a,row);
                 }),WRAP_CONTENT,WRAP_CONTENT,8);
             }
-            if(!note.isEmpty())a.add(info,a.text(note,13,change.blocked?MUTED:row.uncertain||row.unconfirmed?0xFF90451B:GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
+            if(!note.isEmpty())a.add(info,a.text(note,13,change.blocked?a.MUTED:row.uncertain||row.unconfirmed?a.GAP_INK:a.GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
             a.add(card,info,0,WRAP_CONTENT,0);
             Runnable open=()->{scroll=scrollView.getScrollY();edit(a,index);};
             info.setOnClickListener(v->open.run());
@@ -402,6 +410,8 @@ final class ScanReview {
                     if(manga)change.existing.volumes=change.combined;
                     else change.existing.parts=change.combined;
                     android.content.ContentValues update=new android.content.ContentValues();
+                    change.existing.total=change.total;
+                    update.put("total",change.total);
                     change.existing.complete=change.complete;
                     update.put("complete",change.complete);
                     update.put(manga?"volumes":"parts",change.combined);

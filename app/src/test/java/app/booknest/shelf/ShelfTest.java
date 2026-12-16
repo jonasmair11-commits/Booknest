@@ -110,9 +110,9 @@ public class ShelfTest {
             assertNotNull(CatalogTest.find(card,"Missing 3, 5–7"));
             assertNotNull(CatalogTest.find(card,"Reading"));
             card=a.grid.getAdapter().getView(2,card,a.grid);
-            assertNotNull(CatalogTest.find(card,"Missing book 2"));
+            assertNotNull(CatalogTest.find(card,"Missing books 2, 4–6"));
             card=a.grid.getAdapter().getView(3,card,a.grid);
-            assertNull(CatalogTest.find(card,"Missing book 2"));
+            assertNull(CatalogTest.find(card,"Missing books 2, 4–6"));
             assertFalse(card.getContentDescription().toString().contains("Missing"));
             a.edit(a.shown.get(0),null);
             assertTrue(a.volLabel.getText().toString().contains("Missing 3"));

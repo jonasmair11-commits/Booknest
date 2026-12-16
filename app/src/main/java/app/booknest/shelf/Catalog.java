@@ -16,6 +16,8 @@ final class Catalog {
     static final String FIELDS="key,title,author_name,first_publish_year,cover_i,cover_edition_key,editions,editions.key,editions.title,editions.isbn,editions.cover_i,editions.publish_date,editions.publisher";
     static final long DAY=86400000L;
     static class Book {
+        int total;
+        String publisher="";
         String volumeId="",title="",author="",isbn="",description="",edition="",work="",detail="",coverUrl="";
         boolean google,series;
         String alternate="";
@@ -57,7 +59,7 @@ final class Catalog {
             if(url.startsWith(OPEN+"/"))throttle();
             HttpURLConnection conn=(HttpURLConnection)new URL(url).openConnection();
             conn.setConnectTimeout(4000);conn.setReadTimeout(5500);
-            conn.setRequestProperty("User-Agent","Booknest/1.11 (Android personal collection)");
+            conn.setRequestProperty("User-Agent","Booknest/1.12 (Android personal collection)");
             try{
                 int status=conn.getResponseCode();
                 if(status!=200)throw new HttpError(status);
@@ -193,6 +195,7 @@ final class Catalog {
         else if(doc.optJSONArray("isbn")!=null&&doc.optJSONArray("isbn").length()==1)b.isbn=isbn(doc.optJSONArray("isbn"));
         String publisher=firstItem(edition,"publisher");
         String year=first(firstItem(edition,"publish_date"),str(doc,"first_publish_year"));
+        b.publisher=limit(publisher,120);
         b.detail=limit(publisher+(publisher.isEmpty()||year.isEmpty()?"":" · ")+year,100);
         b.coverUrl=first(coverId(str(edition,"cover_i")),coverId(str(doc,"cover_i")));
         b.description=description(doc);
@@ -206,6 +209,7 @@ final class Catalog {
         b.author=authors(info.optJSONArray("authors"));
         b.isbn=isbn(info.optJSONArray("industryIdentifiers"));
         String publisher=str(info,"publisher"),year=limit(str(info,"publishedDate"),4);
+        b.publisher=limit(publisher,120);
         b.detail=limit(publisher+(publisher.isEmpty()||year.isEmpty()?"":" · ")+year,100);
         String raw=description(info);
         b.description=raw.contains("<")?Html.fromHtml(raw,Html.FROM_HTML_MODE_COMPACT).toString().trim():raw;
@@ -329,6 +333,7 @@ final class Catalog {
                 &&book.edition.matches("/books/OL[0-9]+M")){
             try{
                 JSONObject ed=json(OPEN+book.edition+".json");
+                if(book.publisher.isEmpty())book.publisher=limit(firstItem(ed,"publishers"),120);
                 if(book.isbn.isEmpty())book.isbn=first(isbn(ed.optJSONArray("isbn_13")),isbn(ed.optJSONArray("isbn_10")));
                 if(book.description.isEmpty())book.description=description(ed);
                 if(book.coverUrl.isEmpty())book.coverUrl=coverId(firstItem(ed,"covers"));
@@ -343,6 +348,7 @@ final class Catalog {
         try{
             Book details=googleBook(json(VOLUMES+"/"+b.volumeId));
             if(!b.volumeId.equals(details.volumeId))return;
+            b.publisher=first(b.publisher,details.publisher);
             b.isbn=first(b.isbn,details.isbn);
             b.author=first(b.author,details.author);
             b.description=first(b.description,details.description);
@@ -369,6 +375,7 @@ final class Catalog {
                     ||!TitleMatch.normalize(book.author).equals(TitleMatch.normalize(alt.author))))continue;
                 googleDetails(alt);
                 if(book.author.isEmpty())book.author=alt.author;
+                if(known&&book.publisher.isEmpty())book.publisher=alt.publisher;
                 if(book.description.isEmpty())book.description=alt.description;
                 if(book.isbn.isEmpty())book.isbn=alt.isbn;
                 if(book.image==null)book.image=cover(alt);

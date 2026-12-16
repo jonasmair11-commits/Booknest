@@ -104,8 +104,10 @@ final class Manga {
         String year=value(attr,"year");
         book.detail=year.isEmpty()?"Series":"Series · "+year;
         String volumes=value(attr,"lastVolume");
-        if("completed".equals(value(attr,"status"))&&volumes.matches("[1-9][0-9]{0,3}"))
+        if("completed".equals(value(attr,"status"))&&volumes.matches("[1-9][0-9]{0,3}")){
+            book.total=Integer.parseInt(volumes);
             book.detail+=" · "+volumes+" vol.";
+        }
         JSONObject descriptions=attr.optJSONObject("description");
         String description=value(descriptions,"en");
         if(description.isEmpty())description=value(descriptions,value(attr,"originalLanguage"));
