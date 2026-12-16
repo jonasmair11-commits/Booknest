@@ -26,7 +26,7 @@ import static app.booknest.shelf.Shelf.Title;
 public class MainActivity extends Activity {
     static final int PICK_COVER=10,SCAN=11,BACKUP=12,RESTORE=13,PICK_BARCODE=14,TAKE_SHELF=15,PICK_SHELF=16;
     static final int LINE=0xFFDCDFD4,WHITE=0xFFFFFFFF,RED=0xFFA63827;
-    static final String[] SORT={"Recently added","Title A–Z","Author A–Z","Reading first","Missing first"};
+    static final String[] SORT={"Recently added","Title A–Z","Author A–Z","Reading first","Missing first","Complete first"};
     static final ExecutorService TASKS=Executors.newSingleThreadExecutor();
     Shelf db;
     ScanReview scan;
@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     LookupPanel lookupPanel;
     TextView noMatch,online,helper,volLabel,removeCover;
     TextView setCount;
+    Switch complete;
     TextView languageButton,editionButton,volumeHeading,nextButton;
     LinearLayout blackBooks;
     String language="",edition="";
@@ -80,7 +81,7 @@ public class MainActivity extends Activity {
                 Title t=new Title();t.id=state.getLong("id");t.name=state.getString("name","");
                 t.synopsis=state.getString("synopsis","");t.author=state.getString("author","");t.isbn=state.getString("isbn","");
                 t.language=state.getString("language","");t.edition=state.getString("edition","");
-                t.volumes=state.getString("vol","1");t.status=state.getInt("status");
+                t.volumes=state.getString("vol","1");t.status=state.getInt("status");t.complete=state.getBoolean("complete");
                 edit(t,state);
                 return;
             }
@@ -95,7 +96,7 @@ public class MainActivity extends Activity {
         out.putBoolean("scanning",scan!=null);
         if(editing){
             out.putString("synopsis",value(synopsis));out.putLong("id",editId);out.putString("name",value(name));out.putString("author",value(author));
-            out.putString("isbn",value(isbn));out.putString("vol",value(volumes));out.putInt("status",status);
+            out.putString("isbn",value(isbn));out.putString("vol",value(volumes));out.putInt("status",status);out.putBoolean("complete",complete.isChecked());
             out.putString("language",language);out.putString("edition",edition);
             out.putBoolean("manga",manga);out.putByteArray("image",image);out.putInt("formY",form.getScrollY());
         }
@@ -275,6 +276,8 @@ public class MainActivity extends Activity {
         if(sort==2)shown.sort((a,b)->a.author.compareToIgnoreCase(b.author));
         if(sort==3)shown.sort((a,b)->Integer.compare(a.status==1?-1:a.status,b.status==1?-1:b.status));
         if(sort==4)shown=Shelf.missingFirst(shown);
+        if(sort==5)shown.sort((a,b)->a.complete==b.complete
+            ?a.name.compareToIgnoreCase(b.name):Boolean.compare(b.complete,a.complete));
         noMatch.setVisibility(shown.isEmpty()?View.VISIBLE:View.GONE);
         online.setText(filter==2?"Find books online":"Find manga online");
         online.setVisibility(shown.isEmpty()&&!q.isEmpty()?View.VISIBLE:View.GONE);
@@ -335,10 +338,10 @@ public class MainActivity extends Activity {
                 TextView label=text("",12,GREEN,HEAD);
                 label.setMaxLines(3);label.setEllipsize(TextUtils.TruncateAt.END);
                 label.setPadding(dp(8),dp(5),dp(8),dp(5));add(badges,label,WRAP_CONTENT,WRAP_CONTENT,0);
-                TextView missing=text("",12,GAP_INK,HEAD);
-                missing.setMaxLines(2);missing.setEllipsize(TextUtils.TruncateAt.END);
-                missing.setPadding(dp(8),dp(5),dp(8),dp(5));missing.setBackground(bg(GAP_PAPER,8,0));
-                add(badges,missing,WRAP_CONTENT,WRAP_CONTENT,0);
+                TextView badge=text("",12,GAP_INK,HEAD);
+                badge.setMaxLines(2);badge.setEllipsize(TextUtils.TruncateAt.END);
+                badge.setPadding(dp(8),dp(5),dp(8),dp(5));
+                add(badges,badge,WRAP_CONTENT,WRAP_CONTENT,0);
                 add(card,badges,MATCH_PARENT,WRAP_CONTENT,8);
             }else card=existing;
             ((TextView)card.getChildAt(1)).setText(t.name);
@@ -346,17 +349,20 @@ public class MainActivity extends Activity {
             TextView print=(TextView)card.getChildAt(3);
             print.setText(t.printing());print.setVisibility(t.printing().isEmpty()?View.GONE:View.VISIBLE);
             String gaps=t.missingLabel();
+            String marker=t.complete?"Complete":gaps;
             TextView owned=(TextView)card.getChildAt(4);
-            owned.setVisibility(gaps.isEmpty()?View.GONE:View.VISIBLE);
-            owned.setText(gaps.isEmpty()?"":t.label());
+            owned.setVisibility(marker.isEmpty()?View.GONE:View.VISIBLE);
+            owned.setText(marker.isEmpty()?"":t.label());
             LinearLayout badges=(LinearLayout)card.getChildAt(5);
-            TextView label=(TextView)badges.getChildAt(0),missing=(TextView)badges.getChildAt(1);
-            missing.setText(gaps);missing.setVisibility(gaps.isEmpty()?View.GONE:View.VISIBLE);
-            label.setText((gaps.isEmpty()?t.label()+"  ·  ":"")+Shelf.STATES[t.status]);
-            boolean stack=!gaps.isEmpty()&&label.getPaint().measureText(Shelf.STATES[t.status])
-                +missing.getPaint().measureText(gaps)+dp(37)>measuredWidth;
+            TextView label=(TextView)badges.getChildAt(0),badge=(TextView)badges.getChildAt(1);
+            badge.setTextColor(t.complete?WHITE:GAP_INK);
+            badge.setBackground(bg(t.complete?GREEN:GAP_PAPER,8,0));
+            badge.setText(marker);badge.setVisibility(marker.isEmpty()?View.GONE:View.VISIBLE);
+            label.setText((marker.isEmpty()?t.label()+"  ·  ":"")+Shelf.STATES[t.status]);
+            boolean stack=!marker.isEmpty()&&label.getPaint().measureText(Shelf.STATES[t.status])
+                +badge.getPaint().measureText(marker)+dp(37)>measuredWidth;
             badges.setOrientation(stack?VERTICAL:HORIZONTAL);
-            LayoutParams spacing=(LayoutParams)missing.getLayoutParams();
+            LayoutParams spacing=(LayoutParams)badge.getLayoutParams();
             spacing.setMarginStart(stack?0:dp(5));spacing.topMargin=stack?dp(4):0;
             label.setTextColor(t.manga()?GREEN:0xFF84452E);
             label.setBackground(bg(t.manga()?PALE:0xFFF8E5D2,8,0));
@@ -370,7 +376,7 @@ public class MainActivity extends Activity {
     }
     String initial;
     String draft(){
-        return language+"\n"+edition+"\n"+value(synopsis)+"\n"+value(name)+"\n"+value(author)+"\n"+value(isbn)+"\n"+manga+"\n"+value(volumes)+"\n"+status+"\n"+Arrays.hashCode(image);
+        return language+"\n"+edition+"\n"+value(synopsis)+"\n"+value(name)+"\n"+value(author)+"\n"+value(isbn)+"\n"+manga+"\n"+value(volumes)+"\n"+status+"\n"+complete.isChecked()+"\n"+Arrays.hashCode(image);
     }
     void leaveEditor(){if(scan!=null)scan.show(this);else home();}
     void cancel(){
@@ -469,6 +475,12 @@ public class MainActivity extends Activity {
         if(editId==0&&saved==null&&manga&&isBlackTitle(item.name))edition=Shelf.BLACK;
         watch(volumes,this::showCount);refreshPrinting();
         add(fields,block,MATCH_PARENT,WRAP_CONTENT,0);
+        complete=new Switch(this);
+        complete.setText("Collection complete");complete.setTextSize(15);
+        complete.setTextColor(INK);complete.setTypeface(HEAD);complete.setMinHeight(dp(48));
+        complete.setChecked(item.complete);
+        add(fields,complete,MATCH_PARENT,WRAP_CONTENT,9);
+        add(fields,caption("Turn on when you own the full set."),MATCH_PARENT,WRAP_CONTENT,0);
         label(fields,"Reading status");
         add(fields,options(Shelf.STATES,status,i->status=i),MATCH_PARENT,WRAP_CONTENT,7);
         label(fields,"ISBN (optional)");
@@ -652,6 +664,13 @@ public class MainActivity extends Activity {
             if(numbers.length()>2000)throw new IllegalArgumentException();
             if(manga)t.volumes=numbers;else t.parts=numbers;
         }catch(IllegalArgumentException ex){problem(volumes,volumeError());return;}
+        t.complete=complete.isChecked();
+        if(t.complete&&!t.missingLabel().isEmpty()){
+            dialog("There’s a gap in this set").setMessage(t.missingLabel()+". Edit the numbers or turn off Collection complete to save.")
+                .setNegativeButton("Keep editing",null)
+                .setPositiveButton("Turn off and save",(d,i)->{complete.setChecked(false);save();}).show();
+            return;
+        }
         if(scan!=null){scan.done(this,t,image);return;}
         for(Title old:db.all()){
             if(old.id!=editId&&old.duplicateOf(t)){
@@ -828,7 +847,7 @@ public class MainActivity extends Activity {
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.10").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.11").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){

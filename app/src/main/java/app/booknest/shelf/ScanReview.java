@@ -104,7 +104,7 @@ final class ScanReview {
     static final class Change {
         Title existing;
         String note="",combined="";
-        boolean blocked;
+        boolean blocked,complete;
         Change block(String why){blocked=true;note=why;return this;}
     }
 
@@ -133,6 +133,10 @@ final class ScanReview {
             if(volumes.isEmpty())return change.block("Already on your shelf");
             change.note="Add "+(!old.manga()?"parts ":Shelf.paired(old.edition)?"books ":"vol. ")+Shelf.compact(volumes)+" to your series";
             owned.or(volumes);change.combined=Shelf.compact(owned);
+            if(old.complete||t.complete){
+                change.complete=Shelf.missing(owned).isEmpty();
+                if(!change.complete)change.note+=" · Gap in set, will clear Complete";
+            }
             if(change.combined.length()>2000)return change.block("Volume list is too long");
         }
         return change;
@@ -306,6 +310,7 @@ final class ScanReview {
             try{summary=row.needsVolumes?"Manga":t.label();}
             catch(IllegalArgumentException ex){summary="Books "+t.volumes;}
             if(!t.printing().isEmpty())summary+=" · "+t.printing();
+            if(change.existing==null?t.complete:change.complete)summary+=" · Collection complete";
             if(!row.unconfirmed||t.numbered()||!t.printing().isEmpty())
                 a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
             if(row.unconfirmed&&row.alternatives!=null){
@@ -397,6 +402,8 @@ final class ScanReview {
                     if(manga)change.existing.volumes=change.combined;
                     else change.existing.parts=change.combined;
                     android.content.ContentValues update=new android.content.ContentValues();
+                    change.existing.complete=change.complete;
+                    update.put("complete",change.complete);
                     update.put(manga?"volumes":"parts",change.combined);
                     if(db.update("titles",update,"id=?",new String[]{Long.toString(change.existing.id)})!=1)
                         throw new IllegalStateException();
