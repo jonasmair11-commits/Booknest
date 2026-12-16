@@ -49,12 +49,12 @@ else
   zxing="$work/tools/core-3.5.3.jar"
   [[ -f $sdk && -f $zxing ]] || abort "Build :app:assembleRelease and set BOOKNEST_UNSIGNED_APK to its output."
   echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" | sha256sum --check
-  ocr="$work/tools/tesseract4android-4.9.0.aar"
+  ocr="$work/tools/onnxruntime-android-1.22.0.aar"
   if [[ ! -s $ocr ]]; then
-    ocr="$tmp/tesseract4android-4.9.0.aar"
-    curl -fsSL "https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/tesseract4android-4.9.0.aar" -o "$ocr"
+    ocr="$tmp/onnxruntime-android-1.22.0.aar"
+    curl -fsSL "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar" -o "$ocr"
   fi
-  echo "bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a  $ocr" | sha256sum --check
+  echo "04a4617a9c797cf49225595e45b5546081cb34c86ac817581141577d3b7dbfe2  $ocr" | sha256sum --check
   unzip -p "$ocr" classes.jar > "$tmp/ocr.jar"
   unzip -q "$ocr" 'jni/*' -d "$tmp"
   mv "$tmp/jni" "$tmp/lib"
@@ -72,11 +72,11 @@ else
   (cd "$tmp"; zip -q -r unsigned.apk lib)
   (cd "$tmp/dex"; zip -q -j ../unsigned.apk classes*.dex)
 fi
-for model in eng deu; do
-  unzip -p "$tmp/unsigned.apk" "assets/tessdata/$model.traineddata" | cmp - "app/src/main/assets/tessdata/$model.traineddata"
+for model in detect.onnx latin.onnx alphabet.txt; do
+  unzip -p "$tmp/unsigned.apk" "assets/spines/$model" | cmp - "app/src/main/assets/spines/$model"
 done
 for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-  unzip -tq "$tmp/unsigned.apk" "lib/$abi/libtesseract.so" > /dev/null
+  unzip -tq "$tmp/unsigned.apk" "lib/$abi/libonnxruntime.so" "lib/$abi/libonnxruntime4j_jni.so" > /dev/null
 done
 [[ $(version "$tmp/unsigned.apk") == "$code" ]] || abort "Incorrect package name or version code."
 "$bt/zipalign" -f -P 16 4 "$tmp/unsigned.apk" "$tmp/aligned.apk"

@@ -17,6 +17,7 @@ final class SpineReader {
         final String text;
         final float score;
         final Rect box;
+        SceneText.Hit source;
         Line(String text,float score,Rect box){
             this.text=text.replaceAll("\\s+"," ").replaceAll("^[|•·\\s]+|[|•·\\s]+$","");
             this.score=score;this.box=box;
@@ -34,7 +35,7 @@ final class SpineReader {
             int across=vertical?dx:dy, along=vertical?dy:dx;
             int thickness=Math.min(box.width(),box.height());
             int length=Math.max(box.width(),box.height());
-            if(across>thickness*.65 || along>length*.5+thickness*9)return Integer.MAX_VALUE;
+            if(across>thickness*.65 || along>length*.5+thickness*16)return Integer.MAX_VALUE;
             return across*4+along-length/2;
         }
     }
@@ -42,12 +43,118 @@ final class SpineReader {
     static final class Suggestion {
         Title title=new Title();
         byte[] cover;
+        android.graphics.Bitmap preview;
+        SceneText.Hit source;
+        int occurrences=1;
+        String proposed="";
+        private final List<String> readings=new ArrayList<>();
+
+        // Only offer a continuous range when several visible badges fit the
+        // physical order exactly. Never fill gaps without the reader's action.
+        private void proposeRange(){
+            if(!title.manga()||occurrences<4||title.count()>=occurrences)return;
+            for(int step:new int[]{1,-1}){
+                int first=-1,count=0;
+                for(int i=0;i<readings.size();i++){
+                    String number=readings.get(i);
+                    if(number.isEmpty())continue;
+                    int start=Integer.parseInt(number)-i*step;
+                    if(count++==0)first=start;
+                    if(start!=first){count=0;break;}
+                }
+                int last=first+(occurrences-1)*step;
+                if(count>=3&&Math.min(first,last)>0){
+                    String range=Math.min(first,last)+"–"+Math.max(first,last);
+                    try{Shelf.physical(range,title.edition);proposed=range;}
+                    catch(IllegalArgumentException ignored){}
+                }
+            }
+        }
         boolean checked;
         boolean uncertain,needsVolumes;
         Catalog.Results alternatives;
         String lookupNote="";
         Suggestion(){}
         Suggestion(Title t,boolean unsure){title=t;checked=!unsure;uncertain=unsure;}
+    }
+
+    // Keep numbers independent of the title direction. A volume badge may be
+    // upright even if the adjacent title reads from the bottom of the spine.
+    static List<Suggestion> fromPhoto(List<SceneText.Hit> hits){
+        List<Line> lines=new ArrayList<>();
+        for(SceneText.Hit hit:hits){
+            SceneText.Box b=hit.box;
+            String name=hit.text.replaceAll("\\s+"," ").trim()
+                .replaceFirst("(?i)^(egmont|carlsen|tokyopop|viz media)\\s+","")
+                .replaceFirst("(?i)(?:egmont|tokyopop|\\s+carlsen|\\s+viz media)$","")
+                .replaceAll("^[*|•\\s]+|[*|•\\s]+$","");
+            if(name.isEmpty()||name.length()>160)continue;
+            boolean number=NUMBER.matcher(name).matches();
+            float confidence=hit.score*100;
+            if(confidence<(number?88:84))continue;
+            if(!number){
+                if(b.length<b.thick*1.52||b.thick<8)continue;
+                if(name.matches("(?i)^(autor(?:in)?|author|story|art|illustration|zeichner|original|manga)(?:\\s*[:：]| by ).*"))continue;
+                String key=TitleMatch.normalize(name);
+                if(key.matches("(?:first |second |third |fourth |fifth |[0-9]+ )?edition|press|addison|wesley|original|novel|tome|band|vol|volume|book|the|and|der|das|die|und|trophy|harper trophy"))continue;
+                if(key.length()<=3&&confidence<97)continue;
+                if(name.matches(".*[a-z][A-Z][a-z]+[A-Z].*")&&confidence<93)continue;
+            }
+            int hw=(int)Math.round((b.vertical?b.thick:b.length)/2);
+            int hh=(int)Math.round((b.vertical?b.length:b.thick)/2);
+            int x=(int)Math.round(b.x),y=(int)Math.round(b.y);
+            Line line=new Line(name,confidence,new Rect(x-hw,y-hh,x+hw,y+hh));
+            line.source=hit;lines.add(line);
+        }
+        // Titles are normally the largest line on a spine. Suppress small
+        // parallel bylines, logo fragments and publisher text next to them.
+        List<Line> filtered=new ArrayList<>();
+        Map<String,Integer> bylines=new HashMap<>();
+        for(Line line:lines){
+            SceneText.Box box=line.source.box;
+            if(NUMBER.matcher(line.text).matches()||line.text.equalsIgnoreCase(Shelf.BLACK)){
+                filtered.add(line);continue;
+            }
+            boolean small=false;
+            for(Line other:lines){
+                SceneText.Box ref=other.source.box;
+                if(other==line||ref.length<ref.thick*2.7||other.score<88)continue;
+                if(Math.abs(ref.offset(box))>ref.thick*.79)continue;
+                if(ref.length<box.length*1.33||ref.area()<box.area()*1.95)continue;
+                if(Math.abs(ref.along(box))<ref.length/2+ref.thick*11){small=true;break;}
+            }
+            if(!small)filtered.add(line);
+            else bylines.merge(line.text,1,Integer::sum);
+        }
+        filtered.removeIf(line->bylines.getOrDefault(line.text,0)>=2);
+        return suggest(filtered);
+    }
+
+    static List<Suggestion> parseList(String input){
+        List<Suggestion> rows=new ArrayList<>();
+        int line=0;
+        for(String raw:input.split("\\r?\\n")){
+            line++;
+            if(raw.trim().isEmpty())continue;
+            if(rows.size()>=40)throw new IllegalArgumentException("Use up to 40 titles at a time.");
+            String[] parts=raw.split("\\|",-1);
+            Title t=new Title();t.name=parts[0].trim();
+            if(t.name.isEmpty()||t.name.length()>160||parts.length>2)
+                throw new IllegalArgumentException("Check the title on line "+line+".");
+            if(parts.length==2){
+                String numbers=parts[1].trim();
+                try{
+                    if(numbers.length()>2000)throw new IllegalArgumentException();
+                    t.volumes=Shelf.compact(Shelf.parse(numbers));
+                    if(t.volumes.length()>2000)throw new IllegalArgumentException();
+                }catch(IllegalArgumentException ex){
+                    throw new IllegalArgumentException("Check the volume numbers on line "+line+".");
+                }
+            }
+            rows.add(new Suggestion(t,false));
+        }
+        if(rows.isEmpty())throw new IllegalArgumentException("Enter at least one title.");
+        return rows;
     }
 
     private static boolean plausible(String text){
@@ -63,11 +170,11 @@ final class SpineReader {
         ranked.sort((x,y)->Float.compare(y.score,x.score));
         List<Line> kept=new ArrayList<>(),titles=new ArrayList<>(),parts=new ArrayList<>();
         for(Line line:ranked){
-            if(line.score<43||line.text.isEmpty()||line.box.isEmpty())continue;
+            if(line.score<84||line.text.isEmpty()||line.box.isEmpty())continue;
             boolean part=NUMBER.matcher(line.text).matches()||line.text.equalsIgnoreCase(Shelf.BLACK);
             if(!part&&!plausible(line.text))continue;
             boolean seen=false;
-            for(Line old:kept)if(old.overlaps(line)){seen=true;break;}
+            for(Line old:(part?parts:titles))if(old.overlaps(line)){seen=true;break;}
             if(seen)continue;
             kept.add(line);
             (part?parts:titles).add(line);
@@ -84,7 +191,9 @@ final class SpineReader {
             }
             if(nearest==null)continue;
             Matcher n=NUMBER.matcher(part.text);
-            if(n.matches())numbers.putIfAbsent(nearest,n.group(1));
+            if(n.matches()){
+                if(!n.group(1).equals("0"))numbers.putIfAbsent(nearest,n.group(1));
+            }
             else black.add(nearest);
         }
         // A smaller line along the same spine is often an author or imprint.
@@ -117,24 +226,37 @@ final class SpineReader {
                 t.name="Death Note";
             }
             if(volume!=null)t.volumes=String.valueOf(Integer.parseInt(volume));
-            boolean unsure=line.score<78||inferred||secondary.contains(line);
+            boolean unsure=line.score<93||inferred||secondary.contains(line);
             if(!t.volumes.isEmpty()){
                 try{Shelf.physical(t.volumes,t.edition);}
                 catch(IllegalArgumentException ex){unsure=true;t.volumes="";}
             }
             if(t.volumes.isEmpty()&&Shelf.deathNote(t.name))unsure=true;
             String id=t.nameKey()+"|"+t.edition;
+            String reading=t.volumes;
             Suggestion old=rows.get(id);
-            if(old==null)rows.put(id,new Suggestion(t,unsure));
-            else if(!t.volumes.isEmpty()){
-                old.title.volumes=old.title.volumes.isEmpty()?t.volumes:
+            if(old==null){
+                old=new Suggestion(t,unsure);old.source=line.source;
+                rows.put(id,old);
+            }else{
+                old.occurrences++;
+                if(!t.volumes.isEmpty())old.title.volumes=old.title.volumes.isEmpty()?t.volumes:
                     Shelf.compact(Shelf.parse(old.title.volumes+","+t.volumes));
+                if(old.source!=null&&line.source!=null&&line.source.score>old.source.score){
+                    old.source=line.source;old.title.name=t.name;
+                }
                 old.uncertain|=unsure;old.checked=!old.uncertain;
             }
+            old.readings.add(reading);
             if(rows.size()>=40)break;
         }
-        for(Suggestion row:rows.values())
-            row.needsVolumes=Shelf.deathNote(row.title.name)&&row.title.volumes.isEmpty();
+        for(Suggestion row:rows.values()){
+            row.proposeRange();
+            row.needsVolumes=(row.occurrences>1||Shelf.deathNote(row.title.name))&&row.title.volumes.isEmpty();
+            if(row.needsVolumes||(row.occurrences>1&&row.title.count()!=row.occurrences)){
+                row.uncertain=true;row.checked=false;
+            }
+        }
         return new ArrayList<>(rows.values());
     }
 }

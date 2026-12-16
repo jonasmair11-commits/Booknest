@@ -337,13 +337,13 @@ public class MainActivity extends Activity {
         image=saved==null?(editId==0?null:db.cover(editId)):saved.getByteArray("image");
         LinearLayout bar=row();
         add(bar,action(R.drawable.back,"Back",this::cancel),48,48,0);
-        add(bar,text(scan!=null?"Scan details":editId==0?"Add title":"Edit title",24,INK,SERIF),0,WRAP_CONTENT,0);
+        add(bar,text(scan!=null?"Edit details":editId==0?"Add title":"Edit title",24,INK,SERIF),0,WRAP_CONTENT,0);
         add(bar,button(scan!=null?"Done":"Save",true,0,this::save),WRAP_CONTENT,WRAP_CONTENT,0);
         add(body,bar,MATCH_PARENT,62,0);
         form=new ScrollView(this);form.setVerticalScrollBarEnabled(false);
         LinearLayout fields=column();fields.setPadding(0,0,0,dp(34));
         form.addView(fields);add(body,form,MATCH_PARENT,0,0);
-        if(scan!=null)add(fields,caption("Done returns to the scan. Use the search icon to look up this title online."),MATCH_PARENT,WRAP_CONTENT,8);
+        if(scan!=null)add(fields,caption("Done returns to review. Use the search icon to look up this title online."),MATCH_PARENT,WRAP_CONTENT,8);
         add(fields,options(new String[]{"Manga","Book"},manga?0:1,i->{
             if(manga==(i==0))return;
             manga=i==0;volBlock.setVisibility(manga?View.VISIBLE:View.GONE);
@@ -625,7 +625,7 @@ public class MainActivity extends Activity {
     }
     void scanShelf(){
         hideKeyboard();
-        dialog("Scan shelf").setMessage("Fill the frame with one well-lit row. Hold the phone straight and make sure you can read the spines.\n\nBooknest reads English and German text on your phone. You’ll review the titles before saving.")
+        dialog("Scan shelf").setMessage("Start with 4–8 books. Fill the frame with straight, well-lit spines and keep the volume numbers visible.\n\nBooknest reads English and German text on your phone. You’ll review the titles before saving.")
             .setNegativeButton("Cancel",null).setNeutralButton("Choose photo",(d,i)->pickPhoto(PICK_SHELF))
             .setPositiveButton("Take photo",(d,i)->capture(TAKE_SHELF)).show();
     }
@@ -695,8 +695,30 @@ public class MainActivity extends Activity {
                 break;
         }
     }
+    void pasteList(){
+        EditText input=field("One title per line","",12000);
+        input.setSingleLine(false);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setGravity(Gravity.TOP|Gravity.START);
+        input.setMinLines(4);input.setMaxLines(9);
+        input.setHint("Dune\nFrieren | 1-3, 5");
+        LinearLayout box=column();box.setPadding(dp(20),dp(10),dp(20),0);
+        add(box,caption("Enter one book per line. For manga, add a vertical bar and the volumes you own."),MATCH_PARENT,WRAP_CONTENT,0);
+        add(box,input,MATCH_PARENT,WRAP_CONTENT,10);
+        ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        AlertDialog prompt=dialog("Paste list").setView(scroll).setNegativeButton("Cancel",null)
+            .setPositiveButton("Review",null).show();
+        prompt.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            List<SpineReader.Suggestion> rows;
+            try{rows=SpineReader.parseList(input.getText().toString());}
+            catch(IllegalArgumentException ex){problem(input,ex.getMessage());return;}
+            prompt.dismiss();
+            if(grid!=null)scrollPos=grid.getFirstVisiblePosition();
+            scan=new ScanReview();scan.pasted=true;scan.prepare(rows,db.all());scan.show(this);
+        });
+    }
     void menu(){
-        dialog("Booknest").setItems(new String[]{"Save backup","Restore backup","Book search","About Booknest"},(d,i)->{
+        dialog("Booknest").setItems(new String[]{"Save backup","Restore backup","Book search","Paste list","About Booknest"},(d,i)->{
             if(i==0){
                 if(all.isEmpty()){toast("Add a title before backing up");return;}
                 launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
@@ -704,7 +726,8 @@ public class MainActivity extends Activity {
                     .addCategory(Intent.CATEGORY_OPENABLE),BACKUP);
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
-            else dialog("Booknest 1.3").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else if(i==3)pasteList();
+            else dialog("Booknest 1.4").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){

@@ -1,6 +1,6 @@
 # Booknest for Android
 
-Booknest 1.3 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
+Booknest 1.4 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
 
 ## Updating your Android app
 
@@ -8,12 +8,24 @@ Ask Codex to build a signed update over the latest release. Download the new APK
 
 ## Scanning a row of books
 
-1. Tap the **camera** on My shelf. Take a photo or choose one. Fill the frame with a single straight row in good light. If the lettering looks tiny, move closer and scan a few books at a time.
-2. Check the titles and numbers. Untick author names or other text mistaken for books. Tap a row to fix the spelling, change Book to Manga, edit volumes or choose an edition. **Done** returns to the review. Add missed titles by hand.
+1. Tap the **camera** on My shelf. Take a photo or choose one. Start with four to eight spines in a single straight row. Keep the numbers in view. Use even light and move closer if the lettering looks tiny.
+2. Compare the suggested titles with their image strips. The scanner groups repeated titles and leaves uncertain matches unticked. When several visible numbers fit a continuous run, a button can propose the full range. Tap it only if the range is correct. Check for skipped volumes and untick any author names or other text mistaken for books. Tap a row to fix the spelling, change Book to Manga, edit volumes or choose an edition. **Done** returns to the review. Add missed titles by hand.
 3. **Language** applies to new titles. You can override it for each entry. **Find details** optionally searches online for checked new titles with blank metadata. It fills single exact matches. Tap an uncertain match to compare results. You can stop searching and keep the results so far.
 4. Tap **Save** to commit all checked entries together. Already owned titles are skipped. A matching manga entry can gain missing volumes while keeping its cover, description and reading status. Check the proposed additions, especially when editions differ.
 
 The camera and file picker are provided by Android. Booknest reads upright and sideways English and German spine text on the phone and never sends the photo to a catalogue. It removes its temporary capture after processing. An original picked from your gallery stays there. The scan starts offline. Online search sends the selected titles to the same catalogues as manual search and may request metadata and covers. Glare, ornate lettering, tilted spines, separate numbers and author names can confuse recognition. Review before saving. For a specific printing, verify the ISBN using the separate barcode scanner in the editor.
+
+## Paste a list
+
+Choose **⋮ → Paste list** to review text copied from a note or transcribed from a photo. Enter one title per line, up to 40. For manga, use a vertical bar followed by the volumes. For example,
+
+```text
+Dune
+Frieren | 1-3, 5
+One Piece | 10-12
+```
+
+Tap **Review**. Check any proposed additions to your existing series, choose the language for new titles, and tap **Save**. Pasting never replaces your collection.
 
 ## Language and editions
 
@@ -39,7 +51,7 @@ For books and ISBNs, Booknest searches [Open Library](https://openlibrary.org/de
 
 Title or ISBN searches go to those services over HTTPS. Visible candidate covers may be fetched for comparison. Opening a saved record does not trigger a lookup. The private SQLite response cache keeps searches for seven days, empty results for six hours and work details and covers for 30 days, subject to eviction (180 entries or 18 MiB). Saved titles, descriptions and covers are stored separately and remain available offline. Backups include descriptions. Text and PDF shares omit descriptions and ISBNs.
 
-Version 1.3 upgrades 1.0, 1.1 and 1.2 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
+Version 1.4 upgrades 1.0 through 1.3 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
 
 ## Using Booknest
 
@@ -64,7 +76,7 @@ Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Configure ANDROID_HO
 Keep the original signing identity separate from Git and any public downloads. The app ID must stay `app.booknest.shelf`. Increase both `versionCode` and `versionName` in `app/build.gradle` for each release. Test first. Then run the update script with the previous signed APK and an output directory.
 
 ```sh
-tools/build-update.sh ../output/Booknest-1.2.apk ../output
+tools/build-update.sh ../output/Booknest-1.3.apk ../output
 ```
 
 The script verifies the previous certificate and package, requires a higher version code and checks the signed output before copying it. The original workspace uses SDK tools in `../work/tools` and signing files in `../work/sign`. On a fresh Linux environment restore the private signing directory outside the checkout, set `BOOKNEST_SIGN_DIR` to the directory containing `booknest.jks` and `pass`, and set `ANDROID_HOME` to the SDK root. Use the Gradle release output in that environment.
@@ -79,4 +91,11 @@ Back up the signing files securely before changing workspaces. A GitHub checkout
 
 The packaged APK was compiled directly with the SDK build tools, signed and verified with apksigner. Its private signing key is excluded from this source archive. A local debug build uses another key. Use a separate device or back up the shelf before uninstalling an existing build.
 
-ZXing Core 3.5.3 reads EAN-13 barcodes. [Tesseract4Android 4.9.0](https://github.com/adaptech-cz/Tesseract4Android) runs on-device OCR using the English and German [tessdata_fast models](https://github.com/tesseract-ocr/tessdata_fast) in `app/src/main/assets/tessdata`. Licenses and notices are under `app/src/main/res/raw` and **About Booknest → License**. Book information and covers are supplied on request by Open Library, Google Books and MangaDex.
+ZXing Core 3.5.3 reads EAN-13 barcodes. On-device recognition uses [ONNX Runtime 1.22.0](https://github.com/microsoft/onnxruntime) and the Apache 2.0 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCRv5 mobile detector and Latin recognizer from [RapidOCR v3.10.0](https://www.modelscope.cn/models/RapidAI/RapidOCR/files?Revision=v3.10.0). Both models are bundled under `app/src/main/assets/spines`. The output dictionary in `alphabet.txt` comes from the Latin model’s `character` metadata and retains its exact order. The scanner locates text, joins nearby words that share a baseline, aligns the resulting crops and compares both reading directions. An upright pass handles separate volume badges.
+
+| Asset | Original ONNX file | SHA-256 |
+| --- | --- | --- |
+| detect.onnx | ch_PP-OCRv5_det_mobile.onnx | `4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae` |
+| latin.onnx | latin_PP-OCRv5_rec_mobile.onnx | `b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a` |
+
+See `app/src/main/res/raw`, `app/src/main/assets/ThirdPartyNotices.txt` and **About Booknest → License** for notices. Book information and covers are supplied on request by Open Library, Google Books and MangaDex.

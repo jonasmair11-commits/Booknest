@@ -15,6 +15,7 @@ import static app.booknest.shelf.SpineReader.Suggestion;
 /** Temporary import. No changes to the collection until the final Save. */
 final class ScanReview {
     List<Suggestion> rows;
+    boolean pasted;
     int position=-1,scroll;
     private CompletableFuture<List<Suggestion>> reading;
     private volatile boolean cancelled;
@@ -144,6 +145,7 @@ final class ScanReview {
     void done(MainActivity a,Title t,byte[] image){
         Suggestion item=new Suggestion(t,false);
         item.cover=image;
+        if(position<rows.size())item.preview=rows.get(position).preview;
         if(position==rows.size())rows.add(item);
         else rows.set(position,item);
         show(a);
@@ -159,7 +161,7 @@ final class ScanReview {
         List<Title> library=a.db.all();
         LinearLayout bar=a.row();
         a.add(bar,a.action(R.drawable.back,"Cancel scan",()->cancel(a)),48,48,0);
-        a.add(bar,a.text("Review scan",22,INK,SERIF),0,WRAP_CONTENT,0);
+        a.add(bar,a.text(pasted?"Review list":"Review scan",22,INK,SERIF),0,WRAP_CONTENT,0);
         TextView save=a.button("",true,0,()->save(a));
         a.add(bar,save,WRAP_CONTENT,WRAP_CONTENT,0);
         a.add(a.body,bar,MATCH_PARENT,62,0);
@@ -214,7 +216,14 @@ final class ScanReview {
             }
             LinearLayout info=a.column();
             info.setPadding(0,a.dp(13),0,a.dp(13));
-            a.add(info,a.text(t.name,17,INK,HEAD),MATCH_PARENT,WRAP_CONTENT,0);
+            if(row.preview!=null){
+                ImageView crop=new ImageView(a);
+                crop.setImageBitmap(row.preview);crop.setScaleType(ImageView.ScaleType.FIT_START);
+                crop.setAdjustViewBounds(true);
+                crop.setMaxHeight(a.dp(40));
+                a.add(info,crop,MATCH_PARENT,WRAP_CONTENT,0);
+            }
+            a.add(info,a.text(t.name,17,INK,HEAD),MATCH_PARENT,WRAP_CONTENT,row.preview==null?0:6);
             if(!t.author.isEmpty())a.add(info,a.caption(t.author),MATCH_PARENT,WRAP_CONTENT,3);
             String summary;
             try{summary=row.needsVolumes?"Manga":t.label();}
@@ -223,6 +232,14 @@ final class ScanReview {
             a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
             String note=change.note.isEmpty()?row.lookupNote:change.note;
             if(note.isEmpty()&&row.uncertain)note="Check this match";
+            if(row.occurrences>1&&row.uncertain)
+                note=row.occurrences+" readings · "+(note.equals("Check this match")?"Check numbers":note);
+            if(!row.proposed.isEmpty()){
+                a.add(info,a.button("Use "+row.proposed+"?",false,0,()->{
+                    t.volumes=row.proposed;row.proposed="";row.uncertain=false;row.checked=true;
+                    scroll=scrollView.getScrollY();show(a);
+                }),WRAP_CONTENT,WRAP_CONTENT,6);
+            }
             if(!note.isEmpty())a.add(info,a.text(note,13,change.blocked?MUTED:row.uncertain?0xFF90451B:GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
             a.add(card,info,0,WRAP_CONTENT,0);
             Runnable open=()->{scroll=scrollView.getScrollY();edit(a,index);};
@@ -232,7 +249,11 @@ final class ScanReview {
             a.add(list,card,MATCH_PARENT,WRAP_CONTENT,10);
         }
         a.add(list,a.button("Add a missed title",false,R.drawable.plus,()->{scroll=scrollView.getScrollY();edit(a,rows.size());}),MATCH_PARENT,WRAP_CONTENT,14);
-        if(rows.size()>0)a.add(list,a.caption("Scanning stays on this device. Existing series keep their details. Only new volumes are added."),MATCH_PARENT,WRAP_CONTENT,12);
+        if(!pasted&&!rows.isEmpty())a.add(list,a.button("Scan again",false,R.drawable.camera,()->{
+            a.dialog("Discard these suggestions?").setMessage("Nothing will be added to your shelf.")
+                .setNegativeButton("Keep reviewing",null).setPositiveButton("Scan again",(d,i)->{a.home();a.scanShelf();}).show();
+        }),MATCH_PARENT,WRAP_CONTENT,10);
+        if(!rows.isEmpty())a.add(list,a.caption("Existing series keep their details. Only new volumes are added."),MATCH_PARENT,WRAP_CONTENT,12);
         count(save);a.root.requestFocus();scrollView.post(()->scrollView.scrollTo(0,scroll));
     }
 
@@ -246,7 +267,7 @@ final class ScanReview {
         if(rows==null){cancelled=true;a.home();return;}
         if(lookup!=null){lookup.stop();lookup=null;show(a);return;}
         if(rows.isEmpty()){a.home();return;}
-        a.dialog("Discard this scan?").setMessage("Nothing from this scan has been saved.")
+        a.dialog("Discard these suggestions?").setMessage("Nothing has been saved.")
             .setNegativeButton("Keep reviewing",null).setPositiveButton("Discard",(d,i)->a.home()).show();
     }
 
