@@ -283,8 +283,39 @@ public class MainActivity extends Activity {
         public int getCount(){return shown.size();}
         public Title getItem(int i){return shown.get(i);}
         public long getItemId(int i){return getItem(i).id;}
+        private final android.util.SparseIntArray heights=new android.util.SparseIntArray();
+        private LinearLayout sample;
+        private int measuredWidth,columns;
+        @Override public void notifyDataSetChanged(){
+            heights.clear();super.notifyDataSetChanged();
+        }
         public View getView(int i,View existing,ViewGroup parent){
+            int width=grid.getColumnWidth(),count=Math.max(1,grid.getNumColumns());
+            if(width!=measuredWidth||count!=columns){
+                measuredWidth=width;columns=count;heights.clear();
+            }
+            // GridView positions the next row using the last card. Reserve enough
+            // space for the tallest label without loading any extra covers.
+            int first=i-i%count;
+            int height=heights.get(first);
+            if(height==0&&width>0){
+                for(int pos=first;pos<Math.min(first+count,getCount());pos++){
+                    sample=bind(getItem(pos),sample);
+                    sample.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                    height=Math.max(height,sample.getMeasuredHeight());
+                }
+                heights.put(first,height);
+            }
             Title t=getItem(i);
+            LinearLayout card=bind(t,(LinearLayout)existing);
+            card.setMinimumHeight(height);
+            Bitmap pic=images.get(t.id);
+            if(pic==null){pic=bitmap(db.cover(t.id));if(pic!=null)images.put(t.id,pic);}
+            ((Cover)card.getChildAt(0)).bind(t.name,pic);
+            return card;
+        }
+        private LinearLayout bind(Title t,LinearLayout existing){
             LinearLayout card;
             if(existing==null){
                 card=column();
@@ -295,21 +326,39 @@ public class MainActivity extends Activity {
                 add(card,by,MATCH_PARENT,WRAP_CONTENT,3);
                 TextView print=text("",13,INK,HEAD);
                 add(card,print,MATCH_PARENT,WRAP_CONTENT,5);
-                TextView label=text("",12,GREEN,HEAD);label.setMaxLines(3);label.setEllipsize(TextUtils.TruncateAt.END);
-                label.setPadding(dp(8),dp(5),dp(8),dp(5));add(card,label,WRAP_CONTENT,WRAP_CONTENT,8);
-            }else card=(LinearLayout)existing;
-            Bitmap pic=images.get(t.id);
-            if(pic==null){pic=bitmap(db.cover(t.id));if(pic!=null)images.put(t.id,pic);}
-            ((Cover)card.getChildAt(0)).bind(t.name,pic);
+                TextView owned=text("",13,GREEN,HEAD);
+                owned.setMaxLines(2);owned.setEllipsize(TextUtils.TruncateAt.END);
+                add(card,owned,MATCH_PARENT,WRAP_CONTENT,5);
+                LinearLayout badges=row();
+                TextView label=text("",12,GREEN,HEAD);
+                label.setMaxLines(3);label.setEllipsize(TextUtils.TruncateAt.END);
+                label.setPadding(dp(8),dp(5),dp(8),dp(5));add(badges,label,WRAP_CONTENT,WRAP_CONTENT,0);
+                TextView missing=text("",12,0xFF86400D,HEAD);
+                missing.setMaxLines(2);missing.setEllipsize(TextUtils.TruncateAt.END);
+                missing.setPadding(dp(8),dp(5),dp(8),dp(5));missing.setBackground(bg(0xFFFFE8C6,8,0));
+                add(badges,missing,WRAP_CONTENT,WRAP_CONTENT,0);
+                add(card,badges,MATCH_PARENT,WRAP_CONTENT,8);
+            }else card=existing;
             ((TextView)card.getChildAt(1)).setText(t.name);
             ((TextView)card.getChildAt(2)).setText(t.author.isEmpty()?t.kind():t.author);
             TextView print=(TextView)card.getChildAt(3);
             print.setText(t.printing());print.setVisibility(t.printing().isEmpty()?View.GONE:View.VISIBLE);
-            TextView label=(TextView)card.getChildAt(4);
-            label.setText(t.label()+"  ·  "+Shelf.STATES[t.status]);
+            String gaps=t.manga()?Shelf.missingLabel(Shelf.parse(t.volumes),t.edition):"";
+            TextView owned=(TextView)card.getChildAt(4);
+            owned.setVisibility(gaps.isEmpty()?View.GONE:View.VISIBLE);
+            owned.setText(gaps.isEmpty()?"":t.label());
+            LinearLayout badges=(LinearLayout)card.getChildAt(5);
+            TextView label=(TextView)badges.getChildAt(0),missing=(TextView)badges.getChildAt(1);
+            missing.setText(gaps);missing.setVisibility(gaps.isEmpty()?View.GONE:View.VISIBLE);
+            label.setText((gaps.isEmpty()?t.label()+"  ·  ":"")+Shelf.STATES[t.status]);
+            boolean stack=!gaps.isEmpty()&&label.getPaint().measureText(Shelf.STATES[t.status])
+                +missing.getPaint().measureText(gaps)+dp(37)>measuredWidth;
+            badges.setOrientation(stack?VERTICAL:HORIZONTAL);
+            LayoutParams spacing=(LayoutParams)missing.getLayoutParams();
+            spacing.setMarginStart(stack?0:dp(5));spacing.topMargin=stack?dp(4):0;
             label.setTextColor(t.manga()?GREEN:0xFF84452E);
             label.setBackground(bg(t.manga()?PALE:0xFFF8E5D2,8,0));
-            card.setContentDescription(t.description());return card;
+            card.setContentDescription(t.description()+(gaps.isEmpty()?"":" · "+gaps));return card;
         }
     }
     void sortMenu(){
@@ -534,9 +583,11 @@ public class MainActivity extends Activity {
         try{
             set=Shelf.physical(value(volumes),edition);
             int n=set.cardinality();
-            if(Shelf.paired(edition)){
-                volLabel.setText((black?n+" of 6 books":n+(n==1?" book":" books"))+"  ·  Original volumes "+Shelf.originals(set));
-            }else volLabel.setText(n+(n==1?" volume":" volumes")+"  ·  Use ranges like 1–4, 6");
+            String gaps=Shelf.missingLabel(set,edition);
+            String summary=Shelf.paired(edition)
+                ?(black?n+" of 6 books":n+(n==1?" book":" books"))+"  ·  Original volumes "+Shelf.originals(set)
+                :n+(n==1?" volume":" volumes")+(gaps.isEmpty()?"  ·  Use ranges like 1–4, 6":"");
+            volLabel.setText(summary+(gaps.isEmpty()?"":"\n"+gaps));
             volLabel.setTextColor(MUTED);
         }catch(IllegalArgumentException ex){
             volLabel.setText(volumeError());volLabel.setTextColor(RED);
@@ -746,7 +797,7 @@ public class MainActivity extends Activity {
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.6").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.7").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){

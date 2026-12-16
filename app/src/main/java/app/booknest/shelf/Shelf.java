@@ -26,6 +26,21 @@ final class Shelf extends SQLiteOpenHelper {
         if(BLACK.equals(edition)&&set.length()>7)throw new IllegalArgumentException();
         return set;
     }
+    // Only gaps bounded by owned copies. A run can start anywhere, including zero.
+    static String missing(BitSet owned){
+        if(owned.isEmpty())return "";
+        BitSet gaps=new BitSet();
+        gaps.set(owned.nextSetBit(0),owned.length());
+        gaps.andNot(owned);
+        return compact(gaps);
+    }
+    static String missingLabel(BitSet owned,String edition){
+        String gaps=missing(owned);
+        if(gaps.isEmpty())return "";
+        if(!paired(edition))return "Missing "+gaps;
+        return (gaps.matches("[0-9]+")?"Missing book ":"Missing books ")+gaps;
+    }
+
     static String originals(BitSet books){
         BitSet originals=new BitSet();
         for(int i=books.nextSetBit(1);i>=0;i=books.nextSetBit(i+1))

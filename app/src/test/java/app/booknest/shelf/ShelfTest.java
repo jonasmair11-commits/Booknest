@@ -71,6 +71,57 @@ public class ShelfTest {
 
         controller.pause().stop().destroy();
     }
+    @Test public void gapsAreBoundedByOwnedNumbers(){
+        assertEquals("3",Shelf.missing(Shelf.parse("1–2, 4–5")));
+        assertEquals("3, 5–7",Shelf.missing(Shelf.parse("8, 2, 4, 8")));
+        assertEquals("",Shelf.missing(Shelf.parse("4–7")));
+        assertEquals("",Shelf.missing(Shelf.parse("42")));
+        assertEquals("1",Shelf.missing(Shelf.parse("0, 2")));
+        assertEquals("2–99998",Shelf.missing(Shelf.parse("1, 99999")));
+        BitSet physical=Shelf.physical("1, 3",Shelf.BLACK);
+        assertEquals("Missing book 2",Shelf.missingLabel(physical,Shelf.BLACK));
+        assertEquals("1, 3",Shelf.compact(physical));
+        assertEquals("Missing books 2–3",Shelf.missingLabel(Shelf.parse("1, 4"),Shelf.DOUBLE));
+    }
+    @Test public void shelfGapsUpdateAfterEditsAndDoNotLeakAcrossCards()throws Exception{
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        a=controller.get();
+        try{
+            for(String[] data:new String[][]{
+                {"Dune","Frank Herbert","",""},
+                {"Death Note","Tsugumi Ohba","1, 3",Shelf.BLACK},
+                {"Frieren","Kanehito Yamada","1–2, 4, 8–9",""},
+                {"Monster","Naoki Urasawa","1–2, 4–5",""}}){
+                Shelf.Title t=new Shelf.Title();t.name=data[0];t.author=data[1];
+                t.volumes=data[2];t.edition=data[3];
+                if(t.name.equals("Frieren"))t.status=1;
+                a.db.save(t,null);
+            }
+            a.home();snap("gaps");
+            View card=a.grid.getAdapter().getView(0,null,a.grid);
+            assertNotNull(CatalogTest.find(card,"Missing 3"));
+            assertNotNull(CatalogTest.find(card,"Unread"));
+            assertTrue(card.getContentDescription().toString().contains("Missing 3"));
+            card=a.grid.getAdapter().getView(1,card,a.grid);
+            assertNotNull(CatalogTest.find(card,"Missing 3, 5–7"));
+            assertNotNull(CatalogTest.find(card,"Reading"));
+            card=a.grid.getAdapter().getView(2,card,a.grid);
+            assertNotNull(CatalogTest.find(card,"Missing book 2"));
+            card=a.grid.getAdapter().getView(3,card,a.grid);
+            assertNull(CatalogTest.find(card,"Missing book 2"));
+            assertFalse(card.getContentDescription().toString().contains("Missing"));
+            a.edit(a.shown.get(0),null);
+            assertTrue(a.volLabel.getText().toString().contains("Missing 3"));
+            a.volumes.setText("1-5");assertFalse(a.volLabel.getText().toString().contains("Missing"));
+            a.save();
+            assertFalse(a.grid.getAdapter().getView(0,null,a.grid).getContentDescription().toString().contains("Missing"));
+            snap("gaps-filled");
+            a.sort=1;a.refresh();snap("gaps-mixed");
+            // Death Note has a wrapped edition label, Dune on its right does not.
+            assertTrue(a.grid.getChildAt(0).getBottom()<a.grid.getChildAt(2).getTop());
+            a.filter=1;a.refresh();a.query.setText("Death Note");snap("gaps-paired");
+        }finally{controller.pause().stop().destroy();}
+    }
     @Test public void isbn() throws Exception{
         String isbn="9780441172719";
         assertTrue(Media.valid(isbn));assertTrue(Media.valid("0441172717"));assertFalse(Media.valid("9780441172718"));

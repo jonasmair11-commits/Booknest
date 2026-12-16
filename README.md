@@ -1,10 +1,14 @@
 # Booknest for Android
 
-Booknest 1.6 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
+Booknest 1.7 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
 
 ## Updating your Android app
 
 Ask Codex to build a signed update over the latest release. Download the new APK on your phone, open it and choose **Update**. Android keeps the existing shelf for a compatible upgrade. You can also save a separate collection backup through **⋮ → Save backup**. If Android reports a signing conflict, stop and check which build is installed. Uninstalling clears local data.
+
+## Finding missing volumes
+
+On **My shelf**, an amber badge beside the reading status lists gaps between your first and last owned volumes. If you have `1–2, 4–5`, you’ll see **Missing 3**. A run of `4–7` has no gaps. For Black Edition and other 2-in-1 editions, the badge uses physical book numbers. Tap the title to see the full list and edit your volumes. The badge updates when you save or merge a shelf scan.
 
 ## Scanning a row of books
 
@@ -59,7 +63,7 @@ For books and ISBNs, Booknest searches [Open Library](https://openlibrary.org/de
 
 Title or ISBN searches go to those services over HTTPS. Visible candidate covers may be fetched for comparison. Opening a saved record does not trigger a lookup. The private SQLite response cache keeps searches for seven days, empty results for six hours and work details and covers for 30 days, subject to eviction (180 entries or 18 MiB). Saved titles, descriptions and covers are stored separately and remain available offline. Backups include descriptions. Text and PDF shares omit descriptions and ISBNs.
 
-Version 1.6 upgrades 1.0 through 1.5 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
+Version 1.7 upgrades 1.0 through 1.6 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
 
 ## Using Booknest
 
@@ -84,7 +88,7 @@ Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Configure ANDROID_HO
 Keep the original signing identity separate from Git and any public downloads. The app ID must stay `app.booknest.shelf`. Increase both `versionCode` and `versionName` in `app/build.gradle` for each release. Test first. Then run the update script with the previous signed APK and an output directory.
 
 ```sh
-tools/build-update.sh ../output/Booknest-1.5.apk ../output
+tools/build-update.sh ../output/Booknest-1.6.apk ../output
 ```
 
 The script verifies the previous certificate and package, requires a higher version code and checks the signed output before copying it. The original workspace uses SDK tools in `../work/tools` and signing files in `../work/sign`. On a fresh Linux environment restore the private signing directory outside the checkout, set `BOOKNEST_SIGN_DIR` to the directory containing `booknest.jks` and `pass`, and set `ANDROID_HOME` to the SDK root. Use the Gradle release output in that environment.
