@@ -100,13 +100,13 @@ final class LookupPanel {
             choose(results.books.get(0),!isbn);return;
         }
         if(a.name.hasFocus())scrollHere();
-        list(results,false);
+        list(results,3);
     }
-    void reviewMatches(Catalog.Results results){list(results,false);}
-    private void list(Catalog.Results results,boolean expanded){
+    void reviewMatches(Catalog.Results results){list(results,3);}
+    private void list(Catalog.Results results,int visible){
         stop();
         int token=generation;
-        int total=results.books.size(),count=expanded?total:Math.min(3,total);
+        int total=results.books.size(),count=Math.min(visible,total);
         panel.removeAllViews();
         LinearLayout header=a.row();
         a.add(header,a.text(total==1?(results.books.get(0).series?"Is this your series?":"Is this your edition?"):"Choose a match",15,GREEN,HEAD),0,WRAP_CONTENT,0);
@@ -137,7 +137,13 @@ final class LookupPanel {
             if(!book.isbn.isEmpty())a.add(info,a.text("ISBN "+book.isbn,12,GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,3);
             a.add(row,info,0,WRAP_CONTENT,0);a.add(panel,row,MATCH_PARENT,WRAP_CONTENT,6);
         }
-        if(total>count)a.add(panel,a.button("Show all "+total+" matches",false,0,()->list(results,true)),MATCH_PARENT,WRAP_CONTENT,8);
+        // Expand in small batches so a broad manga search does not fetch
+        // dozens of covers before the reader has seen the closest matches.
+        if(total>count){
+            int next=Math.min(total,count+8);
+            String label=next==total?"Show all "+total+" matches":"Show more · "+count+" of "+total;
+            a.add(panel,a.button(label,false,0,()->list(results,next)),MATCH_PARENT,WRAP_CONTENT,8);
+        }
         job=WORKERS.submit(()->{
             for(int i=0;i<count&&!Thread.currentThread().isInterrupted();i++){
                 Catalog.Book book=results.books.get(i);
@@ -164,7 +170,7 @@ final class LookupPanel {
                     if(!current(token))return;
                     selecting=false;
                     if(auto&&!blankDetails()){
-                        Catalog.Results single=new Catalog.Results();single.add(full);list(single,true);
+                        Catalog.Results single=new Catalog.Results();single.add(full);list(single,1);
                     }else confirm(full,auto);
                 });
             }catch(CancellationException ignored){}

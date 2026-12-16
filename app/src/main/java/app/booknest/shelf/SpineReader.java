@@ -111,7 +111,7 @@ final class SpineReader {
             return numbers;
         }
         boolean checked;
-        boolean uncertain,needsVolumes;
+        boolean uncertain,needsVolumes,unconfirmed;
         Catalog.Results alternatives;
         String lookupNote="";
         Suggestion(){}
@@ -139,6 +139,7 @@ final class SpineReader {
             if(!number){
                 if(b.length<b.thick*1.52||b.thick<8)continue;
                 if(name.matches("(?i)^(autor(?:in)?|author|story|art|illustration|zeichner|original|manga)(?:\\s*[:：]| by ).*"))continue;
+                if(name.matches("(?i)^(?:written by|illustrated by|art by|by|geschrieben von|zeichnungen von)\\s+.+"))continue;
                 String key=TitleMatch.normalize(name);
                 if(key.matches("(?:first |second |third |fourth |fifth |[0-9]+ )?edition|press|addison|wesley|original|novel|tome|band|vol|volume|book|the|and|der|das|die|und|trophy|harper trophy"))continue;
                 if(key.endsWith(" publishing")||key.endsWith(" verlag"))continue;

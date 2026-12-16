@@ -625,9 +625,23 @@ public class MainActivity extends Activity {
     }
     void scanShelf(){
         hideKeyboard();
-        dialog("Scan shelf").setMessage("Start with 4–8 books. Fill the frame with straight, well-lit spines and keep the volume numbers visible.\n\nBooknest reads English and German text on your phone. You’ll review the titles before saving.")
-            .setNegativeButton("Cancel",null).setNeutralButton("Choose photo",(d,i)->pickPhoto(PICK_SHELF))
-            .setPositiveButton("Take photo",(d,i)->capture(TAKE_SHELF)).show();
+        LinearLayout box=column();box.setPadding(dp(22),dp(10),dp(22),0);
+        add(box,caption("Fill the frame with 4–8 well-lit spines in a single row. Keep the numbers visible."),MATCH_PARENT,WRAP_CONTENT,0);
+        Switch online=new Switch(this);
+        online.setText("Look up scan results online");online.setChecked(photoLookup());
+        add(box,online,MATCH_PARENT,52,10);
+        add(box,caption("Your photo stays on this phone. Online lookup sends possible titles, including misread text, to MangaDex, Open Library or Google Books. Review before saving."),MATCH_PARENT,WRAP_CONTENT,2);
+        ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        dialog("Scan shelf").setView(scroll).setNegativeButton("Cancel",null)
+            .setNeutralButton("Choose photo",(d,i)->startPhoto(online.isChecked(),false))
+            .setPositiveButton("Take photo",(d,i)->startPhoto(online.isChecked(),true)).show();
+    }
+    boolean photoLookup(){
+        return getPreferences(0).getBoolean("photoLookup",getPreferences(0).getBoolean("autoLookup",true));
+    }
+    private void startPhoto(boolean online,boolean camera){
+        getPreferences(0).edit().putBoolean("photoLookup",online).apply();
+        if(camera)capture(TAKE_SHELF);else pickPhoto(PICK_SHELF);
     }
     void lookup(){
         String key=code();
@@ -642,7 +656,10 @@ public class MainActivity extends Activity {
         LinearLayout box=column();box.setPadding(dp(22),dp(10),dp(22),0);
         Switch enabled=new Switch(this);enabled.setText("Automatic title search");enabled.setChecked(autoLookup());
         add(box,enabled,MATCH_PARENT,52,0);
-        add(box,caption("Manga titles go to MangaDex first. Other titles, ISBNs and unmatched manga use Open Library and Google Books. Switch off for manual searches only."),MATCH_PARENT,WRAP_CONTENT,4);
+        add(box,caption("Manga titles go to MangaDex first. Other titles, ISBNs and unmatched manga use Open Library and Google Books. This controls searches as you type."),MATCH_PARENT,WRAP_CONTENT,4);
+        Switch photos=new Switch(this);photos.setText("Look up scan results online");photos.setChecked(photoLookup());
+        add(box,photos,MATCH_PARENT,52,10);
+        add(box,caption("Send possible titles from shelf scans to the same catalogues. Photos stay on your phone."),MATCH_PARENT,WRAP_CONTENT,4);
         label(box,"Google Books API key (optional)");
         EditText key=field("Use shared quota","",220);
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -655,7 +672,9 @@ public class MainActivity extends Activity {
             .setNeutralButton("Clear cache",(d,i)->{
                 LookupCache.get(this).clear();toast("Search cache cleared. Your shelf is unchanged.");
             }).setPositiveButton("Save",(d,i)->{
-                getPreferences(0).edit().putBoolean("autoLookup",enabled.isChecked()).putString("booksKey",value(key)).apply();
+                android.content.SharedPreferences.Editor settings=getPreferences(0).edit();
+                settings.putBoolean("photoLookup",photos.isChecked());
+                settings.putBoolean("autoLookup",enabled.isChecked()).putString("booksKey",value(key)).apply();
                 setupCatalog();
             }).show();
     }
@@ -727,7 +746,7 @@ public class MainActivity extends Activity {
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.5").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.6").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){

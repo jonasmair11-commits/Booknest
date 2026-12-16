@@ -8,15 +8,22 @@ import static android.view.ViewGroup.LayoutParams.*;
 import static app.booknest.shelf.Art.*;
 import static app.booknest.shelf.SpineReader.Suggestion;
 
-/** Optional, sequential catalogue requests for titles the reader explicitly selected. */
+/** Sequential catalogue requests shared by shelf photos and manual batch searches. */
 final class BatchLookup {
     private final List<Suggestion> queue=new ArrayList<>();
+    private final PhotoLookup photo;
     private int index;
     private CompletableFuture<Catalog.Results> request;
     private Future<?> worker;
     private boolean stopped;
 
     BatchLookup(List<Suggestion> rows,List<Shelf.Title> library){
+        this(rows,library,false);
+    }
+
+    BatchLookup(List<Suggestion> rows,List<Shelf.Title> library,boolean automatic){
+        photo=automatic?new PhotoLookup(rows,library,queue):null;
+        if(automatic){skipCredits();return;}
         for(Suggestion row:rows){
             Shelf.Title t=row.title;
             if(!row.checked||row.needsVolumes||row.cover!=null||!t.author.isEmpty()
@@ -26,6 +33,12 @@ final class BatchLookup {
         }
     }
 
+    private void skipCredits(){
+        while(photo!=null&&index<queue.size()&&photo.credit(queue.get(index)))index++;
+    }
+    void finish(List<Suggestion> rows){
+        if(photo!=null)photo.finish(rows);
+    }
     boolean finished(){return index==queue.size();}
     int size(){return queue.size();}
     void stop(){
@@ -48,13 +61,17 @@ final class BatchLookup {
             row.alternatives=results;
             row.lookupNote="Tap to choose a match";
         }else{
-            Catalog.Book book=results.books.get(0);
-            Shelf.Title t=row.title;
-            t.name=book.title;t.author=book.author;t.synopsis=book.description;
-            if(!book.series)t.isbn=book.isbn;
-            row.cover=book.image;
-            row.lookupNote=book.source();
+            fill(row,results.books.get(0));
         }
+    }
+
+    static void fill(Suggestion row,Catalog.Book book){
+        Shelf.Title t=row.title;
+        t.name=book.title;t.author=book.author;t.synopsis=book.description;
+        if(!book.series)t.isbn=book.isbn;
+        row.cover=book.image;
+        row.lookupNote=book.source();
+        row.unconfirmed=false;
     }
 
     void show(MainActivity a,ScanReview review){
@@ -65,22 +82,23 @@ final class BatchLookup {
         a.add(box,a.caption(row.title.name),WRAP_CONTENT,WRAP_CONTENT,9);
         a.add(box,a.button("Stop and review",false,0,()->review.cancel(a)),WRAP_CONTENT,WRAP_CONTENT,20);
         a.add(a.body,box,MATCH_PARENT,0,0);
+        boolean manga=row.title.manga()||row.needsVolumes;
         if(request==null){
             Catalog catalog=a.catalog;
             String name=row.title.name;
-            boolean manga=row.title.manga();
             CompletableFuture<Catalog.Results> result=new CompletableFuture<>();
             request=result;
             worker=LookupPanel.WORKERS.submit(()->{
-                try{result.complete(search(catalog,name,manga));}
+                try{result.complete(photo==null?search(catalog,name,manga):PhotoLookup.search(catalog,name,manga));}
                 catch(RuntimeException failure){result.completeExceptionally(failure);}
             });
         }
         CompletableFuture<Catalog.Results> active=request;
         active.whenComplete((results,error)->a.runOnUiThread(()->{
             if(stopped||a.isFinishing()||a.isDestroyed()||a.scan!=review||request!=active)return;
-            apply(row,results);
-            request=null;index++;
+            if(photo==null)apply(row,results);
+            else photo.apply(row,results,manga);
+            request=null;index++;skipCredits();
             review.show(a);
         }));
     }

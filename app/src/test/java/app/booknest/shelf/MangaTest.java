@@ -61,6 +61,36 @@ public class MangaTest {
         }
         assertEquals(2,calls.get());
     }
+    @Test public void exactSeriesBeyondFirstPageOfSuggestionsIsRankedFirst()throws Exception{
+        StringBuilder data=new StringBuilder("{result:'ok',data:[");
+        for(int i=1;i<=17;i++){
+            data.append("{id:'00000000-0000-0000-0000-")
+                .append(String.format(java.util.Locale.ROOT,"%012d",i))
+                .append("',type:'manga',attributes:{title:{en:'Monster Story ").append(i).append("'}}},");
+        }
+        data.append("{id:'d9e30523-9d65-469e-92a2-302995770950',type:'manga',")
+            .append("attributes:{title:{'ja-ro':'Monster'},year:1994},")
+            .append("relationships:[{type:'author',attributes:{name:'Urasawa Naoki'}}]}]}");
+        Catalog catalog=new Catalog(db,"",(url,max)->{
+            assertTrue(url.contains("&limit=50&"));
+            return bytes(data.toString());
+        });
+        Catalog.Results out=catalog.searchManga("MONSTER");
+        assertEquals(18,out.books.size());
+        assertEquals("Monster",out.books.get(0).title);
+        assertEquals("Urasawa Naoki",out.books.get(0).author);
+        assertTrue(PhotoLookup.clear(out,true));
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a=controller.get();
+        try{
+            a.catalog=catalog;a.newTitle();a.lookupPanel.reviewMatches(out);
+            assertNotNull(find(a.root,"Urasawa Naoki"));
+            find(a.root,"Show more · 3 of 18").performClick();
+            assertNotNull(find(a.root,out.books.get(10).title));
+            find(a.root,"Show all 18 matches").performClick();
+            assertNotNull(find(a.root,out.books.get(17).title));
+        }finally{controller.pause().stop().destroy();}
+    }
     @Test public void aliasesAndIncompleteInput(){
         Catalog catalog=new Catalog(db,"",(url,max)->bytes(DATA));
         for(String q:new String[]{"the eminence in shadow","eminence","Kage no Jitsuryokusha ni Naritakute!",

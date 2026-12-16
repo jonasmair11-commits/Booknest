@@ -52,10 +52,16 @@ final class ScanReview {
                 a.message("Couldn’t read this photo","Try a closer photo of fewer books in good light.");
                 return;
             }
-            prepare(result,a.db.all());
-            reading=null;
-            show(a);
+            finishPhoto(a,result);
         }));
+    }
+
+    void finishPhoto(MainActivity a,List<Suggestion> result){
+        List<Title> library=a.db.all();
+        prepare(result,library);
+        reading=null;
+        if(!pasted&&a.photoLookup())lookup=new BatchLookup(rows,library,true);
+        show(a);
     }
 
     static boolean sameName(Title t,Title old){
@@ -133,6 +139,7 @@ final class ScanReview {
             t=rows.get(index).title;
             if(rows.get(index).needsVolumes){
                 Title copy=new Title();copy.name=t.name;copy.language=t.language;copy.edition=t.edition;
+                copy.author=t.author;copy.isbn=t.isbn;copy.synopsis=t.synopsis;
                 copy.volumes="1";t=copy;
             }
         }
@@ -202,7 +209,7 @@ final class ScanReview {
 
     private void setNumbers(MainActivity a,Suggestion row,String numbers){
         row.title.volumes=numbers;
-        row.estimated=false;row.checked=true;row.uncertain=false;row.needsVolumes=false;
+        row.estimated=false;row.checked=row.checked||!row.unconfirmed;row.uncertain=false;row.needsVolumes=false;
         show(a);
     }
 
@@ -210,7 +217,7 @@ final class ScanReview {
         a.reset();position=-1;a.editing=false;a.grid=null;
         if(rows==null){pending(a);return;}
         if(lookup!=null){
-            if(lookup.finished())lookup=null;
+            if(lookup.finished()){lookup.finish(rows);lookup=null;}
             else{lookup.show(a,this);return;}
         }
         List<Title> library=a.db.all();
@@ -251,12 +258,20 @@ final class ScanReview {
             }),0,WRAP_CONTENT,0);
             a.add(list,actions,MATCH_PARENT,WRAP_CONTENT,12);
         }
+        // Keep unresolved OCR text separate even after a manual correction.
+        if(!pasted)rows.sort(Comparator.comparingInt(r->!r.unconfirmed?0:r.alternatives!=null?1:2));
+        boolean reviewHeading=false;
         for(int i=0;i<rows.size();i++){
             int index=i;
             Suggestion row=rows.get(i);
+            if(row.unconfirmed&&!reviewHeading){
+                a.add(list,a.text("Needs review",20,INK,SERIF),MATCH_PARENT,WRAP_CONTENT,22);
+                a.add(list,a.caption("These lines may be names or other text. Tap to check a match or correct a title."),MATCH_PARENT,WRAP_CONTENT,5);
+                reviewHeading=true;
+            }
             Title t=row.title;
             Change change=check(t,library);
-            if(row.needsVolumes)change.block("Tap to enter book numbers");
+            if(row.needsVolumes)change.block(row.alternatives!=null?"Tap to choose a match and enter numbers":"Tap to enter book numbers");
             if(change.blocked)row.checked=false;
             LinearLayout card=a.row();
             card.setBackground(a.bg(MainActivity.WHITE,16,MainActivity.LINE));
@@ -285,7 +300,13 @@ final class ScanReview {
             try{summary=row.needsVolumes?"Manga":t.label();}
             catch(IllegalArgumentException ex){summary="Books "+t.volumes;}
             if(!t.printing().isEmpty())summary+=" · "+t.printing();
-            a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
+            if(!row.unconfirmed||t.manga()||!t.printing().isEmpty())
+                a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
+            if(row.unconfirmed&&row.alternatives!=null){
+                Catalog.Book top=row.alternatives.books.get(0);
+                String match=top.title+(top.author.isEmpty()?"":" · "+top.author);
+                a.add(info,a.caption("Possible match · "+match),MATCH_PARENT,WRAP_CONTENT,4);
+            }
             String note=change.note.isEmpty()?row.lookupNote:change.note;
             if(note.isEmpty()&&row.uncertain)note="Check this match";
             if(row.occurrences>1){
@@ -300,7 +321,7 @@ final class ScanReview {
                     scroll=scrollView.getScrollY();adjustRange(a,row);
                 }),WRAP_CONTENT,WRAP_CONTENT,8);
             }
-            if(!note.isEmpty())a.add(info,a.text(note,13,change.blocked?MUTED:row.uncertain?0xFF90451B:GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
+            if(!note.isEmpty())a.add(info,a.text(note,13,change.blocked?MUTED:row.uncertain||row.unconfirmed?0xFF90451B:GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
             a.add(card,info,0,WRAP_CONTENT,0);
             Runnable open=()->{scroll=scrollView.getScrollY();edit(a,index);};
             info.setOnClickListener(v->open.run());
@@ -325,7 +346,7 @@ final class ScanReview {
 
     void cancel(MainActivity a){
         if(rows==null){cancelled=true;a.home();return;}
-        if(lookup!=null){lookup.stop();lookup=null;show(a);return;}
+        if(lookup!=null){lookup.stop();lookup.finish(rows);lookup=null;show(a);return;}
         if(rows.isEmpty()){a.home();return;}
         a.dialog("Discard these suggestions?").setMessage("Nothing has been saved.")
             .setNegativeButton("Keep reviewing",null).setPositiveButton("Discard",(d,i)->a.home()).show();

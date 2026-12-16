@@ -15,7 +15,7 @@ final class Manga {
     private Manga(){}
 
     static String url(String query){
-        return API+Catalog.encode(query)+"&limit=12&order%5BfollowedCount%5D=desc"
+        return API+Catalog.encode(query)+"&limit=50&order%5BfollowedCount%5D=desc"
             +"&includes%5B%5D=author&includes%5B%5D=cover_art&excludedTags%5B%5D="+DOUJINSHI;
     }
     static String query(String input){

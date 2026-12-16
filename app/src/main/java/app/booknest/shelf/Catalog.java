@@ -57,7 +57,7 @@ final class Catalog {
             if(url.startsWith(OPEN+"/"))throttle();
             HttpURLConnection conn=(HttpURLConnection)new URL(url).openConnection();
             conn.setConnectTimeout(4000);conn.setReadTimeout(5500);
-            conn.setRequestProperty("User-Agent","Booknest/1.5 (Android personal collection)");
+            conn.setRequestProperty("User-Agent","Booknest/1.6 (Android personal collection)");
             try{
                 int status=conn.getResponseCode();
                 if(status!=200)throw new HttpError(status);
@@ -259,7 +259,7 @@ final class Catalog {
             if(error instanceof HttpError)out.limited=((HttpError)error).code==429;
         }
     }
-    Results searchManga(String input){
+    Results seriesOnly(String input){
         Results out=new Results();
         String query=Manga.query(input);
         if(query.isEmpty())return out;
@@ -268,17 +268,22 @@ final class Catalog {
             String shorter=Manga.shorter(query);
             if(!shorter.isEmpty()&&!query.equals(shorter))series(out,shorter,query);
         }
+        return ranked(out,50);
+    }
+    Results searchManga(String input){
+        Results out=seriesOnly(input);
         if(out.books.isEmpty()){
+            String query=Manga.query(input);
             // Preserve printed editions if MangaDex is unreachable or has no close series.
             Results print=search(query,false,true);
             print.failed|=out.failed;print.limited|=out.limited;
             return print;
         }
-        return ranked(out);
+        return out;
     }
-    private Results ranked(Results out){
+    private Results ranked(Results out,int limit){
         out.books.sort((a,b)->Double.compare(b.score,a.score));
-        if(out.books.size()>8)out.books.subList(8,out.books.size()).clear();
+        if(out.books.size()>limit)out.books.subList(limit,out.books.size()).clear();
         return out;
     }
     Results search(String input,boolean byIsbn){return search(input,byIsbn,false);}
@@ -292,7 +297,7 @@ final class Catalog {
             if(!broad.isEmpty())collect(out,openUrl("q",broad),query,false,printedManga);
         }
         if(best(out)<.80)collect(out,googleUrl((byIsbn?"isbn:":"intitle:")+query),query,byIsbn,printedManga);
-        return ranked(out);
+        return ranked(out,8);
     }
 
     byte[] cover(Book book){
