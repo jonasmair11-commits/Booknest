@@ -80,6 +80,10 @@ final class ScanReview {
                 t.edition=old.edition;
                 row.uncertain=true;row.checked=false;
             }
+            if(row.estimated&&Shelf.BLACK.equals(t.edition)){
+                try{Shelf.physical(t.volumes,t.edition);}
+                catch(IllegalArgumentException ex){t.volumes=row.observed;row.estimated=false;row.needsVolumes=t.volumes.isEmpty();}
+            }
             if(t.edition.equals(old.edition)){
                 t.name=old.name;t.language=old.language;
             }
@@ -151,6 +155,57 @@ final class ScanReview {
         show(a);
     }
 
+    void adjustRange(MainActivity a,Suggestion row){
+        Title title=row.title;
+        String edition=title.edition;
+        boolean paired=Shelf.paired(edition);
+        int start=title.manga()?Shelf.parse(title.volumes).nextSetBit(0):1;
+        int copies=title.manga()&&!row.uncertain?title.count():row.occurrences;
+        LinearLayout form=a.column();
+        form.setPadding(a.dp(22),a.dp(12),a.dp(22),0);
+        a.add(form,a.caption(row.occurrences+" matching spines · "+title.name),MATCH_PARENT,WRAP_CONTENT,0);
+        EditText first=a.field(paired?"First book":"First volume",String.valueOf(start),5);
+        EditText count=a.field("Number of books",String.valueOf(copies),5);
+        first.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        a.label(form,paired?"First book":"First volume");a.add(form,first,MATCH_PARENT,WRAP_CONTENT,6);
+        a.label(form,"Number of books");a.add(form,count,MATCH_PARENT,WRAP_CONTENT,6);
+        TextView preview=a.caption("");
+        a.add(form,preview,MATCH_PARENT,WRAP_CONTENT,12);
+        if(!row.observed.isEmpty())a.add(form,a.caption("Read on spines · "+row.observed),MATCH_PARENT,WRAP_CONTENT,6);
+        String[] result={""};
+        Runnable update=()->{
+            try{
+                String range=Suggestion.range(Integer.parseInt(MainActivity.value(first)),
+                    Integer.parseInt(MainActivity.value(count)),edition);
+                result[0]=range;
+                preview.setText((paired?"Books ":"Volumes ")+range);
+                preview.setTextColor(GREEN);
+            }catch(IllegalArgumentException ex){
+                result[0]="";
+                preview.setText(Shelf.BLACK.equals(edition)?"Use Black Edition books 1–6.":"Enter positive numbers up to 99999.");
+                preview.setTextColor(MainActivity.RED);
+            }
+        };
+        a.watch(first,update);a.watch(count,update);update.run();
+        ScrollView scrollView=new ScrollView(a);scrollView.addView(form);
+        android.app.AlertDialog.Builder builder=a.dialog("Adjust range").setView(scrollView)
+            .setNegativeButton("Cancel",null).setPositiveButton("Apply",null);
+        if(!row.observed.isEmpty()&&!row.observed.equals(title.volumes))
+            builder.setNeutralButton("Use detected",(d,i)->setNumbers(a,row,row.observed));
+        android.app.AlertDialog dialog=builder.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(result[0].isEmpty())return;
+            dialog.dismiss();setNumbers(a,row,result[0]);
+        });
+    }
+
+    private void setNumbers(MainActivity a,Suggestion row,String numbers){
+        row.title.volumes=numbers;
+        row.estimated=false;row.checked=true;row.uncertain=false;row.needsVolumes=false;
+        show(a);
+    }
+
     void show(MainActivity a){
         a.reset();position=-1;a.editing=false;a.grid=null;
         if(rows==null){pending(a);return;}
@@ -173,7 +228,8 @@ final class ScanReview {
             a.add(list,a.caption("Move closer and keep one row in the frame. Avoid glare on shiny covers."),MATCH_PARENT,WRAP_CONTENT,9);
             a.add(list,a.button("Try another photo",true,R.drawable.camera,()->{a.home();a.scanShelf();}),MATCH_PARENT,WRAP_CONTENT,22);
         }else{
-            a.add(list,a.caption("Tick the titles you own. Tap a title to fix the text, set volumes or look up a cover."),MATCH_PARENT,WRAP_CONTENT,6);
+            String instructions=pasted?"Tick the titles you own. Tap a title to edit details.":"Check the ranges and tick the titles you own. Tap a title to edit numbers or leave gaps.";
+            a.add(list,a.caption(instructions),MATCH_PARENT,WRAP_CONTENT,6);
             LinearLayout actions=a.row();
             a.add(actions,a.button("Language",false,0,()->{
                 String[] choices={"English","German","Not set"};
@@ -232,13 +288,17 @@ final class ScanReview {
             a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
             String note=change.note.isEmpty()?row.lookupNote:change.note;
             if(note.isEmpty()&&row.uncertain)note="Check this match";
-            if(row.occurrences>1&&row.uncertain)
-                note=row.occurrences+" readings · "+(note.equals("Check this match")?"Check numbers":note);
-            if(!row.proposed.isEmpty()){
-                a.add(info,a.button("Use "+row.proposed+"?",false,0,()->{
-                    t.volumes=row.proposed;row.proposed="";row.uncertain=false;row.checked=true;
-                    scroll=scrollView.getScrollY();show(a);
-                }),WRAP_CONTENT,WRAP_CONTENT,6);
+            if(row.occurrences>1){
+                String detail=row.occurrences+" matching spines";
+                if(row.estimated){
+                    detail+=row.observed.isEmpty()?" · Assumed start at 1":" · Estimated range";
+                    if(!row.observed.isEmpty())detail+="\nRead on spines · "+row.observed;
+                }else if(row.uncertain)detail+=" · Check numbers";
+                a.add(info,a.text(detail,13,row.uncertain?0xFF90451B:MUTED,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
+                if(note.equals("Check this match"))note="";
+                a.add(info,a.button("Adjust range",false,0,()->{
+                    scroll=scrollView.getScrollY();adjustRange(a,row);
+                }),WRAP_CONTENT,WRAP_CONTENT,8);
             }
             if(!note.isEmpty())a.add(info,a.text(note,13,change.blocked?MUTED:row.uncertain?0xFF90451B:GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
             a.add(card,info,0,WRAP_CONTENT,0);

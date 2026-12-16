@@ -727,7 +727,7 @@ public class MainActivity extends Activity {
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.4").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.5").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){

@@ -1,6 +1,6 @@
 # Booknest for Android
 
-Booknest 1.4 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
+Booknest 1.5 uses Android views, local SQLite storage and the Android share sheet. It supports Android 8 (API 26) and later. The included project can be opened in Android Studio.
 
 ## Updating your Android app
 
@@ -9,9 +9,15 @@ Ask Codex to build a signed update over the latest release. Download the new APK
 ## Scanning a row of books
 
 1. Tap the **camera** on My shelf. Take a photo or choose one. Start with four to eight spines in a single straight row. Keep the numbers in view. Use even light and move closer if the lettering looks tiny.
-2. Compare the suggested titles with their image strips. The scanner groups repeated titles and leaves uncertain matches unticked. When several visible numbers fit a continuous run, a button can propose the full range. Tap it only if the range is correct. Check for skipped volumes and untick any author names or other text mistaken for books. Tap a row to fix the spelling, change Book to Manga, edit volumes or choose an edition. **Done** returns to the review. Add missed titles by hand.
+2. Compare the suggested titles with their image strips. Booknest fills in volume numbers for matching spines and leaves estimates unticked for review. Check the range and tick each series you want to add. Tap a row to fix the spelling, change Book to Manga, edit volumes or choose an edition. **Done** returns to the review. Add missed titles by hand.
 3. **Language** applies to new titles. You can override it for each entry. **Find details** optionally searches online for checked new titles with blank metadata. It fills single exact matches. Tap an uncertain match to compare results. You can stop searching and keep the results so far.
 4. Tap **Save** to commit all checked entries together. Already owned titles are skipped. A matching manga entry can gain missing volumes while keeping its cover, description and reading status. Check the proposed additions, especially when editions differ.
+
+### How automatic volume counting works
+
+Booknest groups repeated titles and compares the lettering on adjacent spines. When numbers are readable, it checks both ascending and descending order. For example, four matching books with the outer numbers 7 and 4 fill in as 4–7. If the printed numbers contradict a continuous run, Booknest keeps the numbers it read. For several matching books without readable numbers, it assumes a run starting at 1. A partial reading can also be ambiguous. Check the suggested start and count before saving.
+
+Use **Adjust range** to change the first number or the number of books, or **Use detected** to keep only the numbers that were read. For gaps, tap the title and enter a list such as `1–3, 5`. Counting uses physical books, including for two-in-one editions. Scanning the same series again only adds numbers missing from your shelf.
 
 The camera and file picker are provided by Android. Booknest reads upright and sideways English and German spine text on the phone and never sends the photo to a catalogue. It removes its temporary capture after processing. An original picked from your gallery stays there. The scan starts offline. Online search sends the selected titles to the same catalogues as manual search and may request metadata and covers. Glare, ornate lettering, tilted spines, separate numbers and author names can confuse recognition. Review before saving. For a specific printing, verify the ISBN using the separate barcode scanner in the editor.
 
@@ -51,7 +57,7 @@ For books and ISBNs, Booknest searches [Open Library](https://openlibrary.org/de
 
 Title or ISBN searches go to those services over HTTPS. Visible candidate covers may be fetched for comparison. Opening a saved record does not trigger a lookup. The private SQLite response cache keeps searches for seven days, empty results for six hours and work details and covers for 30 days, subject to eviction (180 entries or 18 MiB). Saved titles, descriptions and covers are stored separately and remain available offline. Backups include descriptions. Text and PDF shares omit descriptions and ISBNs.
 
-Version 1.4 upgrades 1.0 through 1.3 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
+Version 1.5 upgrades 1.0 through 1.4 shelves in place and can restore their backups. To update the original signed APK, install the new APK over it without uninstalling.
 
 ## Using Booknest
 
@@ -76,7 +82,7 @@ Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Configure ANDROID_HO
 Keep the original signing identity separate from Git and any public downloads. The app ID must stay `app.booknest.shelf`. Increase both `versionCode` and `versionName` in `app/build.gradle` for each release. Test first. Then run the update script with the previous signed APK and an output directory.
 
 ```sh
-tools/build-update.sh ../output/Booknest-1.3.apk ../output
+tools/build-update.sh ../output/Booknest-1.4.apk ../output
 ```
 
 The script verifies the previous certificate and package, requires a higher version code and checks the signed output before copying it. The original workspace uses SDK tools in `../work/tools` and signing files in `../work/sign`. On a fresh Linux environment restore the private signing directory outside the checkout, set `BOOKNEST_SIGN_DIR` to the directory containing `booknest.jks` and `pass`, and set `ANDROID_HOME` to the SDK root. Use the Gradle release output in that environment.

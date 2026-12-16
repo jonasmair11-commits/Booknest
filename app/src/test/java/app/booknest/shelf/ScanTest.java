@@ -186,13 +186,13 @@ public class ScanTest {
         assertEquals(1,results.size());
         assertEquals("A Winter Night",results.get(0).title.name);
     }
-    @Test public void volumeGapsRequireConfirmation()throws Exception{
+    @Test public void inferredRunIsPrefilledAndEditable()throws Exception{
         List<Line> lines=new ArrayList<>();
         for(int i=0;i<6;i++)lines.add(spine("A Winter Night",i,99));
         for(int i:new int[]{0,2,4,5})lines.add(new Line(Integer.toString(i+1),99,new Rect(i*80+22,750,i*80+44,774)));
         Suggestion row=suggest(lines).get(0);
-        assertEquals(6,row.occurrences);assertEquals("1, 3, 5–6",row.title.volumes);
-        assertEquals("1–6",row.proposed);assertFalse(row.checked);
+        assertEquals(6,row.occurrences);assertEquals("1, 3, 5–6",row.observed);
+        assertEquals("1–6",row.title.volumes);assertTrue(row.estimated);assertFalse(row.checked);
         ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity a=controller.get();
         ScanReview review=new ScanReview();a.scan=review;
@@ -200,11 +200,15 @@ public class ScanTest {
         row.preview.eraseColor(Art.GREEN);
         review.prepare(Arrays.asList(row),a.db.all());review.show(a);
         ShelfTest screen=new ShelfTest();screen.a=a;screen.snap("range");
-        CatalogTest.find(a.root,"Use 1–6?").performClick();
-        assertTrue(row.checked);assertEquals("1–6",row.title.volumes);assertEquals(0,a.db.all().size());
+        assertNotNull(CatalogTest.find(a.root,"Vol. 1–6"));
+        review.edit(a,0);assertEquals("1–6",MainActivity.value(a.volumes));a.cancel();
+        CatalogTest.find(a.root,"Adjust range").performClick();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_NEUTRAL).performClick();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(row.checked);assertEquals("1, 3, 5–6",row.title.volumes);assertEquals(0,a.db.all().size());
         controller.pause().stop().destroy();
         lines.add(spine("A Winter Night 12",6,97));
-        assertEquals("",suggest(lines).get(0).proposed);
+        assertFalse(suggest(lines).get(0).estimated);
     }
     @Test public void pasteListIsStaged(){
         List<Suggestion> items=parseList("Reading | 1-3, 6\nThe City\nOther series | 12–14");
@@ -241,6 +245,99 @@ public class ScanTest {
         ShelfTest screen=new ShelfTest();screen.a=a;screen.snap("paste");
         CatalogTest.find(a.root,"Save 2").performClick();
         assertEquals(2,a.db.all().size());assertEquals("1–6",a.db.all().get(1).volumes);
+        controller.pause().stop().destroy();
+    }
+    @Test public void fillRunsWithoutNumbersAndWithOneAnchor(){
+        List<Line> lines=new ArrayList<>();
+        for(int i=0;i<5;i++)lines.add(spine("A Winter Night",i,99));
+        Suggestion row=suggest(lines).get(0);
+        assertEquals("1–5",row.title.volumes);assertTrue(row.estimated);assertFalse(row.checked);
+        assertFalse(row.needsVolumes);
+        lines.set(0,spine("A Winter Night 5",0,99));
+        row=suggest(lines).get(0);
+        assertEquals("1–5",row.title.volumes);assertEquals("5",row.observed);
+        lines.set(0,spine("A Winter Night 9",0,99));
+        row=suggest(lines).get(0);
+        assertEquals("9–13",row.title.volumes);
+        assertFalse(row.checked);
+    }
+    @Test public void descendingAndNonConsecutive(){
+        List<Line> lines=Arrays.asList(spine("Example 7",0,98),spine("Example",1,98),
+            spine("Example 5",2,98),spine("Example",3,98));
+        Suggestion row=suggest(lines).get(0);
+        assertEquals("4–7",row.title.volumes);assertTrue(row.estimated);
+        assertEquals("5, 7",row.observed);
+        lines.set(2,spine("Example 3",2,98));
+        row=suggest(lines).get(0);
+        assertEquals("3, 7",row.title.volumes);assertFalse(row.estimated);assertFalse(row.checked);
+        row=suggest(Arrays.asList(spine("Example 2",0,99),spine("Example 5",1,99))).get(0);
+        assertEquals("2, 5",row.title.volumes);
+    }
+    @Test public void pairedVolumesAndSingleBooks(){
+        List<Line> lines=new ArrayList<>();
+        for(int i=0;i<6;i++)lines.add(spine("Death Note Black Edition",i,99));
+        Suggestion row=suggest(lines).get(0);
+        assertEquals("1–6",row.title.volumes);assertEquals(6,row.title.count());
+        assertTrue(row.title.label().contains("1–12"));
+        lines.add(spine("Death Note Black Edition",6,99));
+        row=suggest(lines).get(0);
+        assertTrue(row.needsVolumes);assertFalse(row.checked);
+        assertFalse(suggest(Collections.singletonList(spine("Dune",0,99))).get(0).title.manga());
+        for(int[] pair:new int[][]{{0,3},{1,0},{99999,2},{2,6}}){
+            try{Suggestion.range(pair[0],pair[1],Shelf.BLACK);fail();}catch(IllegalArgumentException expected){}
+        }
+    }
+    @Test public void physicalPositionMatters(){
+        List<Line> lines=Arrays.asList(spine("Echoes",0,99),new Line("Echoes",98,new Rect(10,600,65,880)));
+        Suggestion row=suggest(lines).get(0);
+        assertEquals(1,row.occurrences);assertFalse(row.title.manga());
+        lines=Arrays.asList(new Line("Series 6",98,new Rect(8,50,268,75)),
+                new Line("Series 4",98,new Rect(12,150,272,175)),
+                new Line("Series",98,new Rect(6,100,266,125)));
+        assertEquals("4–6",suggest(lines).get(0).title.volumes);
+    }
+    @Test public void matchingArtworkCanRecoverMissingTitles(){
+        int width=300,height=240;
+        int[] pixels=new int[width*height];
+        Random rng=new Random(14);
+        for(int y=40;y<200;y++)for(int x=20;x<60;x++){
+            int gray=rng.nextInt(195)+40;
+            for(int offset:new int[]{0,65,130})
+                pixels[y*width+x+offset]=0xff000000|(gray-offset/10)*0x10101;
+        }
+        SceneText reader=new SceneText(pixels,width,height,()->false);
+        SceneText.Box seed=new SceneText.Box(40,120,0,1,160,40);
+        SceneText.Hit hit=new SceneText.Hit(seed,"My Series",.99f,false);
+        List<Suggestion> rows=fromPhoto(Collections.singletonList(hit),reader);
+        assertEquals(1,rows.size());assertEquals(3,rows.get(0).occurrences);
+        assertEquals("1–3",rows.get(0).title.volumes);
+        Arrays.fill(pixels,0xffeeeeee);
+        assertNull(reader.adjacent(seed,1,0));
+    }
+    @Test public void adjustAndRescanExistingSeries(){
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a=controller.get();
+        Title old=new Title();old.name="New World";old.language="German";old.volumes="1–4";
+        old.status=1;a.db.save(old,null);
+        List<Line> lines=new ArrayList<>();
+        for(int i=0;i<4;i++)lines.add(spine("New World",i,99));
+        ScanReview review=new ScanReview();a.scan=review;
+        review.prepare(suggest(lines),a.db.all());review.show(a);
+        assertNotNull(CatalogTest.find(a.root,"Already on your shelf"));
+        CatalogTest.find(a.root,"Adjust range").performClick();
+        android.app.AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        android.view.View form=dialog.getWindow().getDecorView();
+        CatalogTest.find(form,"1").setText("5");
+        assertNotNull(CatalogTest.find(form,"Volumes 5–8"));
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        assertNotNull(CatalogTest.find(a.root,"Add vol. 5–8 to your series"));
+        assertEquals("1–4",a.db.all().get(0).volumes);
+        CatalogTest.find(a.root,"Save 1").performClick();
+        assertEquals(1,a.db.all().size());
+        Title updated=a.db.all().get(0);
+        assertEquals("1–8",updated.volumes);assertEquals("German",updated.language);
+        assertEquals(1,updated.status);
+        assertTrue(ScanReview.check(review.rows.get(0).title,a.db.all()).blocked);
         controller.pause().stop().destroy();
     }
 }

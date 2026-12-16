@@ -197,6 +197,54 @@ final class SceneText {
         return boxes.subList(0,min(90,boxes.size()));
     }
 
+    // Look for a repeat of the printed title on the next spine, even when OCR
+    // missed that title. Compare brightness relative to the local mean so that
+    // a shadow on one book doesn't look like a different logo.
+    Box adjacent(Box b,int direction,double expectedPitch){
+        if(!b.vertical||b.thick<10||b.length<2.6*b.thick||b.length>22*b.thick)return null;
+        int n=0;
+        int[] positions=new int[192],values=new int[192];
+        int total=0,squares=0;
+        int minX=width,maxX=0,minY=height,maxY=0;
+        for(int i=0;i<24;i++)for(int j=0;j<8;j++){
+            double u=(i-11.5)*b.length/27,v=(j-3.5)*b.thick/9;
+            int x=(int)(b.x+b.dx*u-b.dy*v),y=(int)(b.y+b.dy*u+b.dx*v);
+            if(x<0||x>=width||y<0||y>=height)return null;
+            minX=min(minX,x);maxX=max(maxX,x);minY=min(minY,y);maxY=max(maxY,y);
+            int p=y*width+x,c=gray(pixels[p]);
+            positions[n]=p;values[n]=c;n++;total+=c;squares+=c*c;
+        }
+        double variance=squares-(double)total*total/n;
+        if(variance<n*144)return null;
+        int low=(int)max(b.thick,expectedPitch*.78);
+        int high=(int)(expectedPitch>0?expectedPitch*1.22:b.thick*3.4);
+        int drift=(int)min(28,b.thick*.46);
+        int step=max(1,(int)(b.thick/26));
+        double best=.79;
+        int tx=0,ty=0;
+        for(int shift=low;shift<=high;shift+=step){
+            int dx=direction*shift;
+            if(minX+dx<0||maxX+dx>=width||cancelled.getAsBoolean())break;
+            for(int dy=-drift;dy<=drift;dy+=step){
+                if(minY+dy<0||maxY+dy>=height)continue;
+                int off=dy*width+dx,sum=0,sq=0,dot=0;
+                for(int i=0;i<n;i++){
+                    int c=gray(pixels[positions[i]+off]);
+                    sum+=c;sq+=c*c;dot+=values[i]*c;
+                }
+                double var=sq-(double)sum*sum/n;
+                if(var<n*100)continue;
+                double score=(dot-(double)sum*total/n)/sqrt(var*variance);
+                if(score>best){best=score;tx=dx;ty=dy;}
+            }
+        }
+        return tx==0?null:new Box(b.x+tx,b.y+ty,b.dx,b.dy,b.length,b.thick);
+    }
+
+    private static int gray(int color){
+        return ((color&255)+2*((color>>8)&255)+((color>>16)&255))/4;
+    }
+
     private int sample(Box b,double u,double v){
         double x=b.x+b.dx*u-b.dy*v-.5,y=b.y+b.dy*u+b.dx*v-.5;
         int x0=max(0,min(width-2,(int)x)),y0=max(0,min(height-2,(int)y));

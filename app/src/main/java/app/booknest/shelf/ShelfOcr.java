@@ -43,7 +43,7 @@ final class ShelfOcr {
             SceneText reader=new SceneText(pixels,w,h,cancelled);
             List<SceneText.Hit> hits=reader.read(new File(dir,"detect.onnx").getPath(),
                 new File(dir,"latin.onnx").getPath(),alphabet);
-            List<SpineReader.Suggestion> rows=SpineReader.fromPhoto(hits);
+            List<SpineReader.Suggestion> rows=SpineReader.fromPhoto(hits,reader);
             for(SpineReader.Suggestion row:rows){
                 if(row.source==null)continue;
                 int[] strip=reader.preview(row.source);
