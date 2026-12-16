@@ -6,7 +6,7 @@ import android.view.View;
 import android.text.*;
 import java.util.List;
 import java.io.*;
-import java.util.UUID;
+import java.time.LocalDateTime;
 
 final class Art {
     static final int PAPER=0xFFFAF8F1,INK=0xFF19372E,GREEN=0xFF155842,PALE=0xFFE2EEE5,
@@ -153,9 +153,9 @@ final class Art {
     }
     static File pdf(File dir,Shelf db,List<Shelf.Title> list) throws IOException {
         File[] cache=dir.listFiles();
-        if(cache!=null)for(File f:cache)if(f.getName().startsWith("Booknest-")&&f.getName().endsWith(".pdf")
+        if(cache!=null)for(File f:cache)if(SharedFiles.isPdf(f.getName())
             &&f.lastModified()<System.currentTimeMillis()-86400000L) f.delete();
-        File file=new File(dir,"Booknest-"+UUID.randomUUID()+".pdf");
+        File file=SharedFiles.newPdf(dir,LocalDateTime.now());
         String date=Shelf.date(),stats=Shelf.stats(list);
         try(Snapshot doc=new Snapshot(file)){
             int number=1, y=77;

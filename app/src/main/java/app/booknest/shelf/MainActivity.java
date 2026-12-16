@@ -14,6 +14,7 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
 import java.io.*;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
@@ -821,12 +822,12 @@ public class MainActivity extends Activity {
             if(i==0){
                 if(all.isEmpty()){toast("Add a title before backing up");return;}
                 launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE,"Booknest-"+System.currentTimeMillis()+".json")
+                    .putExtra(Intent.EXTRA_TITLE,SharedFiles.exportName(LocalDateTime.now())+".json")
                     .addCategory(Intent.CATEGORY_OPENABLE),BACKUP);
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.8").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.9").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){
@@ -845,8 +846,8 @@ public class MainActivity extends Activity {
                 task("Creating PDF…","Try sharing the text list instead.",()->Art.pdf(getCacheDir(),db,list),file->{
                     Uri uri=SharedFiles.uri(file.getName());
                     Intent pdf=new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM,uri)
-                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    pdf.setClipData(ClipData.newRawUri("Booknest",uri));send(pdf);
+                         .putExtra(Intent.EXTRA_TITLE,file.getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    pdf.setClipData(ClipData.newRawUri(file.getName(),uri));send(pdf);
                 });
             }else if(i==1){
                 if(text.length()>125000){toast("This list is long. Send a PDF instead.");return;}

@@ -1,5 +1,9 @@
 package app.booknest.shelf;
 import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+import java.time.LocalDateTime;
 import android.graphics.*;
 import android.view.*;
 import android.widget.*;
@@ -130,6 +134,51 @@ public class ShelfTest {
         for(int y=0;y<240;y++)for(int x=0;x<640;x++)b.setPixel(x,y,m.get(x,y)?Color.BLACK:Color.WHITE);
         assertEquals(isbn,Media.barcode(b));
         Matrix matrix=new Matrix();matrix.postRotate(90);assertEquals(isbn,Media.barcode(Bitmap.createBitmap(b,0,0,640,240,matrix,true)));
+    }
+    @Test public void sameMinuteExportsKeepBothSnapshots()throws Exception{
+        Context context=RuntimeEnvironment.getApplication();
+        LocalDateTime time=LocalDateTime.of(2026,1,7,9,5);
+        File first=SharedFiles.newPdf(context.getCacheDir(),time);
+        assertEquals("Booknest - 2026-01-07 - 09-05.pdf",first.getName());
+        Files.write(first.toPath(),new byte[]{42});
+        File second=SharedFiles.newPdf(context.getCacheDir(),time);
+        assertEquals("Booknest - 2026-01-07 - 09-05 (2).pdf",second.getName());
+        assertEquals(1,first.length());
+        assertEquals("application/pdf",context.getContentResolver().getType(SharedFiles.uri(second.getName())));
+        assertTrue(SharedFiles.isPdf("Booknest-dc6b-39ad.pdf"));
+        assertFalse(SharedFiles.isPdf("../"+first.getName()));
+        assertFalse(SharedFiles.isPdf(first.getName()+".json"));
+    }
+
+    @Test public void sharingReportsTheFilenameToOtherApps()throws Exception{
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        a=controller.get();
+        try{
+            Shelf.Title t=new Shelf.Title();t.name="Monster";t.volumes="1–2, 4";
+            a.db.save(t,null);a.home();a.share();
+            android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            dialog.getListView().performItemClick(null,0,0);
+            CatalogTest.until(()->Shadows.shadowOf(a).peekNextStartedActivity()!=null);
+            Intent chooser=Shadows.shadowOf(a).getNextStartedActivity();
+            Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+            Uri uri=send.getParcelableExtra(Intent.EXTRA_STREAM);
+            String filename=send.getStringExtra(Intent.EXTRA_TITLE);
+            assertTrue(filename.matches("Booknest - [0-9]{4}-[0-9]{2}-[0-9]{2} - [0-9]{2}-[0-9]{2}\\.pdf"));
+            assertEquals(filename,uri.getLastPathSegment());
+            assertFalse(uri.toString().contains(" "));
+            assertEquals(filename,send.getClipData().getDescription().getLabel().toString());
+            try(Cursor c=a.getContentResolver().query(uri,null,null,null,null)){
+                assertTrue(c.moveToFirst());
+                assertEquals(filename,c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)));
+                assertTrue(c.getLong(c.getColumnIndexOrThrow(OpenableColumns.SIZE))>1000);
+            }
+            try(InputStream in=a.getContentResolver().openInputStream(uri)){assertEquals('%',in.read());}
+            a.menu();
+            org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+            Intent backup=Shadows.shadowOf(a).getNextStartedActivity();
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT,backup.getAction());
+            assertTrue(backup.getStringExtra(Intent.EXTRA_TITLE).matches("Booknest - [0-9]{4}-[0-9]{2}-[0-9]{2} - [0-9]{2}-[0-9]{2}\\.json"));
+        }finally{controller.pause().stop().destroy();}
     }
     @Test public void paginationAndSharing()throws Exception{
         ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
