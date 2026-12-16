@@ -156,7 +156,7 @@ final class Art {
                 String sub=t.author.isEmpty()?t.kind():t.author;
                 StaticLayout title=block(t.name,16,INK,SERIF);
                 StaticLayout author=block(sub,12,MUTED,Typeface.DEFAULT);
-                StaticLayout info=block(t.label()+"   /   "+Shelf.STATES[t.status],12,GREEN,HEAD);
+                StaticLayout info=block(t.details(),12,GREEN,HEAD);
                 int content=title.getHeight()+author.getHeight()+info.getHeight()+9;
                 int needed=Math.max(90,content+20);
                 if(y>77 && y+needed>628){

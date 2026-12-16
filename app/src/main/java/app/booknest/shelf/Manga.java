@@ -21,6 +21,7 @@ final class Manga {
     static String query(String input){
         String normalized=TitleMatch.normalize(input.replace("×"," x "));
         String title=VOLUME.matcher(normalized).replaceFirst("").replaceFirst("^manga | manga$","").trim();
+        if(Shelf.deathNote(title)&&title.startsWith("death"))return "death note";
         return title.isEmpty()?normalized:title;
     }
     private static String words(String raw){

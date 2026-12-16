@@ -23,11 +23,12 @@ import static android.widget.LinearLayout.*;
 import static app.booknest.shelf.Shelf.Title;
 
 public class MainActivity extends Activity {
-    static final int PICK_COVER=10,SCAN=11,BACKUP=12,RESTORE=13,PICK_BARCODE=14;
+    static final int PICK_COVER=10,SCAN=11,BACKUP=12,RESTORE=13,PICK_BARCODE=14,TAKE_SHELF=15,PICK_SHELF=16;
     static final int LINE=0xFFDCDFD4,WHITE=0xFFFFFFFF,RED=0xFFA63827;
     static final String[] SORT={"Recently added","Title A–Z","Author A–Z","Reading first"};
     static final ExecutorService TASKS=Executors.newSingleThreadExecutor();
     Shelf db;
+    ScanReview scan;
     List<Title> all,shown;
     LinearLayout root,body;
     GridView grid;
@@ -36,6 +37,9 @@ public class MainActivity extends Activity {
     LookupPanel lookupPanel;
     TextView noMatch,online,helper,volLabel,removeCover;
     View volBlock;
+    TextView languageButton,editionButton,volumeHeading,nextButton;
+    LinearLayout blackBooks;
+    String language="",edition="";
     Art.Cover thumb;
     ScrollView form;
     boolean editing,manga=true;
@@ -66,9 +70,15 @@ public class MainActivity extends Activity {
         if(state!=null){
             filter=state.getInt("filter");search=state.getString("query","");
             scrollPos=state.getInt("scroll");
+            if(state.getBoolean("scanning")){
+                scan=(ScanReview)getLastNonConfigurationInstance();
+                if(scan==null){home();toast("Scan closed. Your shelf is unchanged.");return;}
+                if(!state.getBoolean("editing")){scan.show(this);return;}
+            }
             if(state.getBoolean("editing")){
                 Title t=new Title();t.id=state.getLong("id");t.name=state.getString("name","");
                 t.synopsis=state.getString("synopsis","");t.author=state.getString("author","");t.isbn=state.getString("isbn","");
+                t.language=state.getString("language","");t.edition=state.getString("edition","");
                 t.volumes=state.getString("vol","1");t.status=state.getInt("status");
                 edit(t,state);
                 return;
@@ -81,9 +91,11 @@ public class MainActivity extends Activity {
         out.putString("query",search);out.putInt("filter",filter);
         out.putInt("scroll",editing?scrollPos:grid==null?0:grid.getFirstVisiblePosition());
         out.putBoolean("editing",editing);
+        out.putBoolean("scanning",scan!=null);
         if(editing){
             out.putString("synopsis",value(synopsis));out.putLong("id",editId);out.putString("name",value(name));out.putString("author",value(author));
             out.putString("isbn",value(isbn));out.putString("vol",value(volumes));out.putInt("status",status);
+            out.putString("language",language);out.putString("edition",edition);
             out.putBoolean("manga",manga);out.putByteArray("image",image);out.putInt("formY",form.getScrollY());
         }
     }
@@ -92,7 +104,12 @@ public class MainActivity extends Activity {
         super.onDestroy();
         TASKS.execute(db::close);
     }
-    @Override public void onBackPressed(){if(editing)cancel();else super.onBackPressed();}
+    @Override public Object onRetainNonConfigurationInstance(){return scan;}
+    @Override public void onBackPressed(){
+        if(editing)cancel();
+        else if(scan!=null)scan.cancel(this);
+        else super.onBackPressed();
+    }
     void hideKeyboard(){
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
         root.requestFocus();
@@ -183,12 +200,15 @@ public class MainActivity extends Activity {
         add(root,body,MATCH_PARENT,MATCH_PARENT,0);
     }
     void home(){
-        reset();editing=false;grid=null;
+        reset();editing=false;grid=null;scan=null;
         all=db.all();shown=new ArrayList<>();
         LinearLayout bar=row();
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.booknest);
-        add(bar,logo,34,34,0);gap(bar,9);
+        if(getResources().getConfiguration().screenWidthDp>=360||all.isEmpty()){
+            add(bar,logo,34,34,0);gap(bar,9);
+        }
         add(bar,text("Booknest",24,INK,SERIF),0,WRAP_CONTENT,0);
+        add(bar,action(R.drawable.camera,"Scan shelf",this::scanShelf),48,48,0);
         if(!all.isEmpty())add(bar,action(R.drawable.share,"Share collection",this::share),48,48,0);
         add(bar,action(R.drawable.more,"More options",this::menu),48,48,0);
         add(body,bar,MATCH_PARENT,60,0);
@@ -203,6 +223,7 @@ public class MainActivity extends Activity {
             TextView hint=text("Keep track of your books and manga,\nthen share your collection with a friend.",16,MUTED,Typeface.DEFAULT);
             hint.setGravity(Gravity.CENTER);hint.setLineSpacing(dp(4),1);add(empty,hint,MATCH_PARENT,WRAP_CONTENT,12);
             add(empty,button("Add your first title",true,R.drawable.plus,this::newTitle),WRAP_CONTENT,WRAP_CONTENT,26);
+            add(empty,button("Scan shelf",false,R.drawable.camera,this::scanShelf),WRAP_CONTENT,WRAP_CONTENT,9);
             TextView restore=button("Restore a backup",false,0,this::pickBackup);
             touch(restore,0,18,0,this::pickBackup);add(empty,restore,WRAP_CONTENT,WRAP_CONTENT,5);
             add(body,scroll,MATCH_PARENT,0,0);
@@ -247,7 +268,7 @@ public class MainActivity extends Activity {
         shown.clear();
         for(Title t:all){
             if(filter!=0 && filter!=(t.manga()?1:2))continue;
-            if((t.name+" "+t.author+" "+t.isbn).toLowerCase(Locale.ROOT).contains(q))shown.add(t);
+            if(t.matches(q))shown.add(t);
         }
         if(sort==1)shown.sort((a,b)->a.name.compareToIgnoreCase(b.name));
         if(sort==2)shown.sort((a,b)->a.author.compareToIgnoreCase(b.author));
@@ -272,7 +293,9 @@ public class MainActivity extends Activity {
                 add(card,title,MATCH_PARENT,WRAP_CONTENT,9);
                 TextView by=caption("");by.setSingleLine();by.setEllipsize(TextUtils.TruncateAt.END);
                 add(card,by,MATCH_PARENT,WRAP_CONTENT,3);
-                TextView label=text("",12,GREEN,HEAD);label.setSingleLine();label.setEllipsize(TextUtils.TruncateAt.END);
+                TextView print=text("",13,INK,HEAD);
+                add(card,print,MATCH_PARENT,WRAP_CONTENT,5);
+                TextView label=text("",12,GREEN,HEAD);label.setMaxLines(3);label.setEllipsize(TextUtils.TruncateAt.END);
                 label.setPadding(dp(8),dp(5),dp(8),dp(5));add(card,label,WRAP_CONTENT,WRAP_CONTENT,8);
             }else card=(LinearLayout)existing;
             Bitmap pic=images.get(t.id);
@@ -280,7 +303,9 @@ public class MainActivity extends Activity {
             ((Cover)card.getChildAt(0)).bind(t.name,pic);
             ((TextView)card.getChildAt(1)).setText(t.name);
             ((TextView)card.getChildAt(2)).setText(t.author.isEmpty()?t.kind():t.author);
-            TextView label=(TextView)card.getChildAt(3);
+            TextView print=(TextView)card.getChildAt(3);
+            print.setText(t.printing());print.setVisibility(t.printing().isEmpty()?View.GONE:View.VISIBLE);
+            TextView label=(TextView)card.getChildAt(4);
             label.setText(t.label()+"  ·  "+Shelf.STATES[t.status]);
             label.setTextColor(t.manga()?GREEN:0xFF84452E);
             label.setBackground(bg(t.manga()?PALE:0xFFF8E5D2,8,0));
@@ -294,32 +319,36 @@ public class MainActivity extends Activity {
     }
     String initial;
     String draft(){
-        return value(synopsis)+"\n"+value(name)+"\n"+value(author)+"\n"+value(isbn)+"\n"+manga+"\n"+value(volumes)+"\n"+status+"\n"+Arrays.hashCode(image);
+        return language+"\n"+edition+"\n"+value(synopsis)+"\n"+value(name)+"\n"+value(author)+"\n"+value(isbn)+"\n"+manga+"\n"+value(volumes)+"\n"+status+"\n"+Arrays.hashCode(image);
     }
+    void leaveEditor(){if(scan!=null)scan.show(this);else home();}
     void cancel(){
-        if(initial.equals(draft())){home();return;}
+        if(initial.equals(draft())){leaveEditor();return;}
         dialog("Discard changes?").setMessage("Your edits haven’t been saved.")
-            .setNegativeButton("Keep editing",null).setPositiveButton("Discard",(d,i)->home()).show();
+            .setNegativeButton("Keep editing",null).setPositiveButton("Discard",(d,i)->leaveEditor()).show();
     }
     void label(LinearLayout container,String str){
         add(container,text(str,14,INK,HEAD),MATCH_PARENT,WRAP_CONTENT,17);
     }
     void edit(Title item,Bundle saved){
         if(grid!=null)scrollPos=grid.getFirstVisiblePosition();
-        reset();editing=true;editId=item.id;status=item.status;
+        reset();language=item.language;edition=item.edition;editing=true;editId=item.id;status=item.status;
         manga=saved==null?item.manga():saved.getBoolean("manga");
         image=saved==null?(editId==0?null:db.cover(editId)):saved.getByteArray("image");
         LinearLayout bar=row();
         add(bar,action(R.drawable.back,"Back",this::cancel),48,48,0);
-        add(bar,text(editId==0?"Add title":"Edit title",24,INK,SERIF),0,WRAP_CONTENT,0);
-        add(bar,button("Save",true,0,this::save),WRAP_CONTENT,WRAP_CONTENT,0);
+        add(bar,text(scan!=null?"Scan details":editId==0?"Add title":"Edit title",24,INK,SERIF),0,WRAP_CONTENT,0);
+        add(bar,button(scan!=null?"Done":"Save",true,0,this::save),WRAP_CONTENT,WRAP_CONTENT,0);
         add(body,bar,MATCH_PARENT,62,0);
         form=new ScrollView(this);form.setVerticalScrollBarEnabled(false);
         LinearLayout fields=column();fields.setPadding(0,0,0,dp(34));
         form.addView(fields);add(body,form,MATCH_PARENT,0,0);
+        if(scan!=null)add(fields,caption("Done returns to the scan. Use the search icon to look up this title online."),MATCH_PARENT,WRAP_CONTENT,8);
         add(fields,options(new String[]{"Manga","Book"},manga?0:1,i->{
             if(manga==(i==0))return;
             manga=i==0;volBlock.setVisibility(manga?View.VISIBLE:View.GONE);
+            if(!manga&&Shelf.paired(edition))edition="";
+            refreshPrinting();
             lookupPanel.changed();
         }),MATCH_PARENT,WRAP_CONTENT,12);
         LinearLayout media=row();thumb=new Cover(this);
@@ -341,19 +370,48 @@ public class MainActivity extends Activity {
         add(fields,titleRow,MATCH_PARENT,WRAP_CONTENT,6);
         LinearLayout matches=column();add(fields,matches,MATCH_PARENT,WRAP_CONTENT,7);
         lookupPanel=new LookupPanel(this,matches);
-        watch(name,()->{if(image==null)updateCover();lookupPanel.changed();});updateCover();
+        watch(name,()->{
+            if(image==null)updateCover();
+            if(Shelf.BLACK.equals(edition)&&!Shelf.deathNote(value(name))){
+                edition="";refreshPrinting();
+            }
+            if(manga&&edition.isEmpty()&&isBlackTitle(value(name))){
+                edition=Shelf.BLACK;refreshPrinting();
+            }
+            lookupPanel.changed();
+        });updateCover();
         label(fields,"Author");
         author=field("Author (optional)",item.author,160);add(fields,author,MATCH_PARENT,WRAP_CONTENT,6);
+        LinearLayout choices=row(),languages=column(),editions=column();
+        label(languages,"Language");label(editions,"Edition");
+        languageButton=picker(this::pickLanguage);editionButton=picker(this::pickEdition);
+        add(languages,languageButton,MATCH_PARENT,WRAP_CONTENT,6);
+        add(editions,editionButton,MATCH_PARENT,WRAP_CONTENT,6);
+        add(choices,languages,0,WRAP_CONTENT,0);gap(choices,10);add(choices,editions,0,WRAP_CONTENT,0);
+        add(fields,choices,MATCH_PARENT,WRAP_CONTENT,0);
         LinearLayout block=column();volBlock=block;
-        label(block,"Volumes owned");
+        volumeHeading=text("Volumes owned",14,INK,HEAD);add(block,volumeHeading,MATCH_PARENT,WRAP_CONTENT,17);
         LinearLayout volRow=row();
         volumes=field("1–4, 6, 9–12",saved!=null?item.volumes:item.manga()?item.volumes:"1",2000);
         volumes.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         add(volRow,volumes,0,WRAP_CONTENT,0);gap(volRow,8);
-        add(volRow,button("Next",false,R.drawable.plus,this::nextVolume),WRAP_CONTENT,WRAP_CONTENT,0);
+        nextButton=button("Next",false,R.drawable.plus,this::nextVolume);
+        add(volRow,nextButton,WRAP_CONTENT,WRAP_CONTENT,0);
         add(block,volRow,MATCH_PARENT,WRAP_CONTENT,6);
+        blackBooks=row();
+        for(int i=1;i<=6;i++){
+            int number=i;
+            TextView chip=text(String.valueOf(i),16,GREEN,HEAD);
+            chip.setGravity(Gravity.CENTER);
+            chip.setContentDescription("Book "+i+", original volumes "+(i*2-1)+" and "+(i*2));
+            chip.setOnClickListener(v->toggleBook(number));
+            if(i>1)gap(blackBooks,5);
+            add(blackBooks,chip,0,46,0);
+        }
+        add(block,blackBooks,MATCH_PARENT,WRAP_CONTENT,8);
         volLabel=caption("");add(block,volLabel,MATCH_PARENT,WRAP_CONTENT,6);
-        watch(volumes,this::showCount);showCount();
+        if(editId==0&&saved==null&&manga&&isBlackTitle(item.name))edition=Shelf.BLACK;
+        watch(volumes,this::showCount);refreshPrinting();
         add(fields,block,MATCH_PARENT,WRAP_CONTENT,0);block.setVisibility(manga?View.VISIBLE:View.GONE);
         label(fields,"Reading status");
         add(fields,options(Shelf.STATES,status,i->status=i),MATCH_PARENT,WRAP_CONTENT,7);
@@ -396,35 +454,125 @@ public class MainActivity extends Activity {
         removeCover.setVisibility(image==null?View.GONE:View.VISIBLE);
     }
     void problem(EditText field,String hint){field.requestFocus();field.setError(hint);}
+    static boolean isBlackTitle(String title){
+        return Shelf.deathNote(title)&&TitleMatch.normalize(title).contains("black edition");
+    }
+    TextView picker(Runnable open){
+        TextView v=button("",false,0,open);
+        v.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,icon(R.drawable.chevron,GREEN),null);
+        v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        v.setPadding(dp(12),dp(10),dp(9),dp(10));
+        return v;
+    }
+    void refreshPrinting(){
+        languageButton.setText(language.isEmpty()?"Not set":language);
+        editionButton.setText(edition.isEmpty()?"Standard":edition);
+        languageButton.setContentDescription("Language, "+languageButton.getText());
+        editionButton.setContentDescription("Edition, "+editionButton.getText());
+        volumeHeading.setText(Shelf.paired(edition)?"Physical books owned":"Volumes owned");
+        blackBooks.setVisibility(Shelf.BLACK.equals(edition)?View.VISIBLE:View.GONE);
+        volumes.setHint(Shelf.BLACK.equals(edition)?"1–6":"1–4, 6, 9–12");
+        volumes.setContentDescription(volumeHeading.getText());
+        volumes.setError(null);
+        showCount();
+    }
+    void pickLanguage(){
+        hideKeyboard();
+        String[] choices={"Not set","English","German","Other language…"};
+        dialog("Language").setItems(choices,(d,i)->{
+            if(i==3){customLabel(true);return;}
+            language=i==0?"":choices[i];refreshPrinting();
+        }).show();
+    }
+    void pickEdition(){
+        hideKeyboard();
+        boolean death=manga&&Shelf.deathNote(value(name));
+        String[] items=manga?new String[]{"Standard",death?"Black Edition (2-in-1)":"2-in-1","Other edition…"}
+                            :new String[]{"Standard","Hardcover","Paperback","Other edition…"};
+        dialog("Edition").setItems(items,(d,i)->{
+            if(i==items.length-1){customLabel(false);return;}
+            edition=i==0?"":death?Shelf.BLACK:items[i];
+            refreshPrinting();
+        }).show();
+    }
+    void customLabel(boolean lang){
+        EditText input=field(lang?"Language":"Edition name",lang?language:edition,40);
+        input.selectAll();
+        LinearLayout box=column();box.setPadding(dp(22),dp(12),dp(22),0);
+        add(box,input,MATCH_PARENT,WRAP_CONTENT,0);
+        dialog(lang?"Other language":"Other edition").setView(box)
+            .setNegativeButton("Cancel",null).setPositiveButton("Apply",(d,i)->{
+                String label=value(input);
+                if(lang){
+                    if(label.equalsIgnoreCase("Deutsch")||label.equalsIgnoreCase("German"))label="German";
+                    if(label.equalsIgnoreCase("Englisch")||label.equalsIgnoreCase("English"))label="English";
+                    language=label;
+                }else{
+                    if(manga&&Shelf.deathNote(value(name))&&label.equalsIgnoreCase(Shelf.BLACK))label=Shelf.BLACK;
+                    else if(label.equalsIgnoreCase(Shelf.BLACK)||label.equalsIgnoreCase(Shelf.DOUBLE)){
+                        toast("Use the edition picker for two-in-one manga.");return;
+                    }
+                    edition=label.equalsIgnoreCase("Standard")?"":label;
+                }
+                refreshPrinting();
+            }).show();
+    }
+    void toggleBook(int number){
+        BitSet set;
+        try{set=Shelf.physical(value(volumes),edition);}
+        catch(IllegalArgumentException ex){set=new BitSet();}
+        set.flip(number);
+        volumes.setError(null);volumes.setText(Shelf.compact(set));volumes.setSelection(volumes.length());
+    }
+    String volumeError(){
+        if(Shelf.BLACK.equals(edition))return "Select Black Edition books 1–6. Use the numbers on the spines.";
+        return Shelf.paired(edition)?"Use physical book numbers starting at 1.":"Enter volumes like 1–4, 6.";
+    }
     void showCount(){
+        BitSet set=new BitSet();
+        boolean black=Shelf.BLACK.equals(edition);
         try{
-            BitSet set=Shelf.parse(value(volumes));int n=set.cardinality();
-            volLabel.setText(n+(n==1?" volume":" volumes")+"  ·  Use ranges like 1–4, 6");
-        }catch(IllegalArgumentException ex){volLabel.setText("Enter volume numbers like 1–4, 6");}
+            set=Shelf.physical(value(volumes),edition);
+            int n=set.cardinality();
+            if(Shelf.paired(edition)){
+                volLabel.setText((black?n+" of 6 books":n+(n==1?" book":" books"))+"  ·  Original volumes "+Shelf.originals(set));
+            }else volLabel.setText(n+(n==1?" volume":" volumes")+"  ·  Use ranges like 1–4, 6");
+            volLabel.setTextColor(MUTED);
+        }catch(IllegalArgumentException ex){
+            volLabel.setText(volumeError());volLabel.setTextColor(RED);
+        }
+        if(black)for(int i=0;i<6;i++){
+            TextView chip=(TextView)blackBooks.getChildAt(i*2);
+            boolean on=set.get(i+1);
+            chip.setSelected(on);chip.setTextColor(on?WHITE:GREEN);
+            chip.setBackground(bg(on?GREEN:WHITE,12,on?0:LINE));
+        }
+        boolean canNext=!black||set.length()<=6;
+        nextButton.setEnabled(canNext);nextButton.setAlpha(canNext?1f:.45f);
     }
     void nextVolume(){
         try{
-            BitSet set=value(volumes).isEmpty()?new BitSet():Shelf.parse(value(volumes));
+            BitSet set=value(volumes).isEmpty()?new BitSet():Shelf.physical(value(volumes),edition);
             int next=Math.max(1,set.length());
-            if(next>99999)throw new IllegalArgumentException();
+            if(next>(Shelf.BLACK.equals(edition)?6:99999))throw new IllegalArgumentException();
             set.set(next);String updated=Shelf.compact(set);
             if(updated.length()>2000)throw new IllegalArgumentException();
             volumes.setText(updated);volumes.setSelection(volumes.length());
-        }catch(IllegalArgumentException ex){problem(volumes,"Check your volume numbers. Use 1–4, 6.");}
+        }catch(IllegalArgumentException ex){problem(volumes,volumeError());}
     }
     String code(){return value(isbn).replaceAll("[\\s-]","").toUpperCase(Locale.ROOT);}
     void save(){
         if(lookupPanel.selecting){toast("Wait for the details or cancel lookup to save manually.");return;}
         if(value(name).isEmpty()){problem(name,"Enter a title");return;}
-        Title t=new Title();t.name=value(name);t.synopsis=value(synopsis);t.author=value(author);t.isbn=code();t.id=editId;t.status=status;
+        Title t=new Title();t.language=language;t.edition=edition;t.name=value(name);t.synopsis=value(synopsis);t.author=value(author);t.isbn=code();t.id=editId;t.status=status;
         if(!t.isbn.isEmpty()&&!Media.valid(t.isbn)){problem(isbn,"Check the ISBN or leave it blank");return;}
         if(manga)try{
-            t.volumes=Shelf.compact(Shelf.parse(value(volumes)));
+            t.volumes=Shelf.compact(Shelf.physical(value(volumes),edition));
             if(t.volumes.length()>2000)throw new IllegalArgumentException();
-        }catch(IllegalArgumentException ex){problem(volumes,"Enter volumes like 1–4, 6");return;}
+        }catch(IllegalArgumentException ex){problem(volumes,volumeError());return;}
+        if(scan!=null){scan.done(this,t,image);return;}
         for(Title old:db.all()){
-            if(old.id!=editId&&((old.name.equalsIgnoreCase(t.name)&&old.manga()==t.manga())||
-                  (!t.isbn.isEmpty()&&old.isbn.equals(t.isbn)))){
+            if(old.id!=editId&&old.duplicateOf(t)){
                 dialog("Already on your shelf").setMessage(old.description()+"\n\nSave a separate entry?")
                     .setNegativeButton("Cancel",null).setPositiveButton("Save separately",(d,i)->commit(t)).show();
                 return;
@@ -465,19 +613,28 @@ public class MainActivity extends Activity {
         hideKeyboard();
         dialog("Fill the frame with the ISBN barcode").setItems(new String[]{"Take a photo","Choose a photo"},(d,i)->{
             if(i==1){pickPhoto(PICK_BARCODE);return;}
-            File scan=new File(getCacheDir(),SharedFiles.CAMERA);scan.delete();
-            Uri uri=SharedFiles.uri(SharedFiles.CAMERA);
-            Intent camera=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,uri)
-                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            camera.setClipData(ClipData.newRawUri("ISBN",uri));launch(camera,SCAN);
+            capture(SCAN);
         }).show();
+    }
+    void capture(int request){
+        new File(getCacheDir(),SharedFiles.CAMERA).delete();
+        Uri uri=SharedFiles.uri(SharedFiles.CAMERA);
+        Intent camera=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        camera.setClipData(ClipData.newRawUri("Photo",uri));launch(camera,request);
+    }
+    void scanShelf(){
+        hideKeyboard();
+        dialog("Scan shelf").setMessage("Fill the frame with one well-lit row. Hold the phone straight and make sure you can read the spines.\n\nBooknest reads English and German text on your phone. You’ll review the titles before saving.")
+            .setNegativeButton("Cancel",null).setNeutralButton("Choose photo",(d,i)->pickPhoto(PICK_SHELF))
+            .setPositiveButton("Take photo",(d,i)->capture(TAKE_SHELF)).show();
     }
     void lookup(){
         String key=code();
         if(!Media.valid(key)){problem(isbn,"Enter a valid ISBN-10 or ISBN-13");return;}
         lookupPanel.byIsbn(key);
     }
-    boolean autoLookup(){return getPreferences(0).getBoolean("autoLookup",true);}
+    boolean autoLookup(){return scan==null&&getPreferences(0).getBoolean("autoLookup",true);}
     void setupCatalog(){
         catalog=new Catalog(LookupCache.get(this),getPreferences(0).getString("booksKey",""),new Catalog.Http());
     }
@@ -506,13 +663,17 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(result!=RESULT_OK){
-            if(request==SCAN)new File(getCacheDir(),SharedFiles.CAMERA).delete();
+            if(request==SCAN||request==TAKE_SHELF)new File(getCacheDir(),SharedFiles.CAMERA).delete();
             return;
         }
-        Uri uri=request==SCAN?SharedFiles.uri(SharedFiles.CAMERA):data==null?null:data.getData();
+        Uri uri=(request==SCAN||request==TAKE_SHELF)?SharedFiles.uri(SharedFiles.CAMERA):data==null?null:data.getData();
         if(uri==null)return;
         ContentResolver resolver=getContentResolver();
         switch(request){
+            case TAKE_SHELF:case PICK_SHELF:
+                if(grid!=null)scrollPos=grid.getFirstVisiblePosition();
+                scan=ScanReview.start(getApplicationContext(),uri,request==TAKE_SHELF);
+                scan.show(this);break;
             case PICK_COVER:
                 task("Preparing cover…","Choose another cover photo.",()->Media.cover(Media.read(resolver,uri,1280)),
                     bytes->{image=bytes;updateCover();});break;
@@ -543,10 +704,11 @@ public class MainActivity extends Activity {
                     .addCategory(Intent.CATEGORY_OPENABLE),BACKUP);
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
-            else dialog("Booknest 1.2").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.3").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
-                    try(Scanner s=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){
-                        message("ZXing",s.useDelimiter("\\A").next());
+                    try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
+                        Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){
+                        message("Open source licenses",notices.useDelimiter("\\A").next()+"\n"+license.useDelimiter("\\A").next());
                     }
                 }).show();
         }).show();

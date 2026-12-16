@@ -1,0 +1,168 @@
+package app.booknest.shelf;
+import android.content.*;
+import android.graphics.Rect;
+import android.provider.MediaStore;
+import android.app.Activity;
+import java.io.*;
+import java.util.*;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+import static app.booknest.shelf.SpineReader.*;
+import static app.booknest.shelf.Shelf.Title;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk={26,35},qualifiers="w393dp-h850dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class ScanTest {
+    Line spine(String text,int pos,int score){
+        return new Line(text,score,new Rect(pos*80+10,100,pos*80+65,560));
+    }
+    List<Suggestion> sample(){
+        return suggest(Arrays.asList(spine("Death Note Black Edition 1",0,95),spine("Deathnote Black Edition 2",1,94),
+            spine("Dune",2,95),spine("ANAg",2,67),spine("Frieren Band 3",3,88),spine("VIZ Media",4,90),
+            spine("Der Herr der Ringe",5,94),spine("Unclear",6,51),spine("bad noise",7,20)));
+    }
+    @Test public void mixedDirections(){
+        Rect original=new Rect(10,30,50,100);
+        assertEquals(original,ShelfOcr.original(new Rect(100,10,170,50),90,150,200));
+        assertEquals(original,ShelfOcr.original(new Rect(30,100,100,140),-90,150,200));
+        List<Suggestion> rows=sample();
+        assertEquals(5,rows.size());assertEquals(Shelf.BLACK,rows.get(0).title.edition);
+        assertEquals("1–2",rows.get(0).title.volumes);assertFalse(rows.get(1).title.manga());
+        assertEquals("Frieren",rows.get(2).title.name);assertEquals("3",rows.get(2).title.volumes);
+        assertFalse(rows.get(4).checked);
+        rows=suggest(Arrays.asList(spine("1984",0,96),spine("Fahrenheit 451",1,94),spine("20th Century Boys Vol. 12",2,95),
+            spine("One Piece",3,96),new Line("15",90,new Rect(250,625,300,662))));
+        assertFalse(rows.get(0).title.manga());assertFalse(rows.get(1).title.manga());
+        assertEquals("20th Century Boys",rows.get(2).title.name);
+        assertEquals("12",rows.get(2).title.volumes);assertEquals("15",rows.get(3).title.volumes);
+        assertFalse(rows.get(3).checked);
+    }
+    @Test public void captureAndChoose()throws Exception{
+        ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a=c.get();
+        File models=ShelfOcr.models(a);
+        for(String model:new String[]{"eng","deu"})
+            assertTrue(new File(models,"tessdata/"+model+".traineddata").length()>1000000);
+        a.scanShelf();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        Intent camera=Shadows.shadowOf(a).getNextStartedActivity();
+        assertEquals(MediaStore.ACTION_IMAGE_CAPTURE,camera.getAction());
+        assertEquals(SharedFiles.uri(SharedFiles.CAMERA),camera.getParcelableExtra(MediaStore.EXTRA_OUTPUT));
+        File file=new File(a.getCacheDir(),SharedFiles.CAMERA);file.createNewFile();
+        a.onActivityResult(MainActivity.TAKE_SHELF,Activity.RESULT_CANCELED,null);
+        assertFalse(file.exists());assertTrue(a.db.all().isEmpty());
+        a.scanShelf();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_NEUTRAL).performClick();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,Shadows.shadowOf(a).getNextStartedActivity().getAction());
+        c.pause().stop().destroy();
+    }
+    @Test public void reviewAndSave()throws Exception{
+        ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a=c.get();Title dune=new Title();dune.name="Dune";dune.author="Frank Herbert";a.db.save(dune,null);
+        Title frieren=new Title();frieren.name="Frieren";frieren.language="German";frieren.volumes="1–2";
+        frieren.status=1;frieren.synopsis="Saved";frieren.author="Kanehito Yamada";
+        byte[] image=Media.cover(new ShelfTest().fixture());a.db.save(frieren,image);
+        ScanReview review=new ScanReview();review.prepare(sample(),a.db.all());
+        a.scan=review;review.show(a);
+        assertFalse(review.rows.get(1).checked);assertEquals("German",review.rows.get(2).title.language);
+        assertNotNull(CatalogTest.find(a.root,"Save 3"));
+        assertNotNull(CatalogTest.find(a.root,"Add vol. 3 to your series"));
+        ShelfTest screen=new ShelfTest();screen.a=a;screen.snap("review");
+        review.edit(a,0);assertFalse(a.autoLookup());a.language="English";a.save();
+        assertEquals(2,a.db.all().size());
+        c.recreate();a=c.get();assertNotNull(a.scan);
+        assertEquals("English",a.scan.rows.get(0).title.language);
+        a.scan.edit(a,a.scan.rows.size());a.name.setText("The Hobbit");a.save();
+        assertEquals(2,a.db.all().size());
+        CatalogTest.find(a.root,"Save 4").performClick();
+        assertEquals(5,a.db.all().size());assertNull(a.scan);
+        Title saved=a.db.all().get(3);
+        assertEquals("1–3",saved.volumes);assertEquals("German",saved.language);
+        assertEquals(1,saved.status);assertEquals("Saved",saved.synopsis);
+        assertArrayEquals(image,a.db.cover(saved.id));
+        assertTrue(Shelf.asText(a.all).contains("English · Black Edition · Books 1–2 · Original vol. 1–4"));
+        screen.a=a;screen.snap("scanned");
+        c.pause().stop().destroy();
+    }
+    @Test public void existingMangaWithoutNumberNeedsConfirmation(){
+        Title saved=new Title();saved.name="Frieren";saved.volumes="1–4";saved.language="German";
+        ScanReview review=new ScanReview();
+        review.prepare(suggest(Arrays.asList(spine("FRIEREN",0,95))),Collections.singletonList(saved));
+        Suggestion item=review.rows.get(0);
+        assertTrue(item.needsVolumes);assertFalse(item.checked);
+        assertEquals("German",item.title.language);
+    }
+    @Test public void rollbackAndDuplicates(){
+        try(Shelf db=new Shelf(RuntimeEnvironment.getApplication())){
+            List<Suggestion> sample=sample();
+            db.save(sample.get(1).title,null);
+            try{ScanReview.apply(db,sample);fail();}catch(IllegalArgumentException expected){}
+            assertEquals(1,db.all().size());
+            assertEquals(0,sample.get(0).title.id);
+            Title old=new Title();old.name="Death Note";old.volumes="1–4";old.edition=Shelf.BLACK;
+            db.save(old,null);
+            assertTrue(ScanReview.check(sample.get(0).title,db.all()).blocked);
+            assertFalse(ScanReview.check(sample.get(2).title,db.all()).blocked);
+        }
+    }
+    @Test public void metadataOnlyForSelectedTitles()throws Exception{
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a=controller.get();
+        CatalogTest fixtures=new CatalogTest();fixtures.init();
+        try{
+            java.util.concurrent.atomic.AtomicInteger calls=new java.util.concurrent.atomic.AtomicInteger();
+            a.catalog=new Catalog(fixtures.db,"",(url,max)->{
+                calls.incrementAndGet();
+                if(url.contains("title=the+hobbit"))return CatalogTest.bytes("{docs:["+fixtures.hobbit+"]}");
+                if(url.contains("title=dune"))fail("Sent unchecked title");
+                return fixtures.fixtures(url,max);
+            });
+            ScanReview scan=new ScanReview();a.scan=scan;
+            scan.prepare(suggest(Arrays.asList(spine("THE HOBBIT",0,95),spine("Dune",1,55))),a.db.all());
+            scan.show(a);assertEquals(0,calls.get());
+            assertEquals(1,new BatchLookup(scan.rows,a.db.all()).size());
+            CatalogTest.find(a.root,"Find details").performClick();
+            assertEquals(0,calls.get());
+            ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            CatalogTest.until(()->CatalogTest.find(a.root,"J.R.R. Tolkien")!=null);
+            assertEquals(3,calls.get());assertEquals(0,a.db.all().size());
+            Suggestion row=scan.rows.get(0);
+            assertEquals("9780618968633",row.title.isbn);
+            assertTrue(row.title.synopsis.contains("Mountain"));
+            assertArrayEquals(fixtures.cover,row.cover);
+            assertFalse(scan.rows.get(1).checked);
+            ShelfTest screen=new ShelfTest();screen.a=a;screen.snap("matched");
+            CatalogTest.find(a.root,"Save 1").performClick();
+            assertEquals(1,a.db.all().size());
+            assertArrayEquals(fixtures.cover,a.db.cover(a.all.get(0).id));
+        }finally{fixtures.close();controller.pause().stop().destroy();}
+    }
+    @Test public void ambiguousAndFailedLookupsKeepTheScan(){
+        Suggestion item=sample().get(0);
+        Catalog.Results out=new Catalog.Results();
+        Catalog.Book first=new Catalog.Book();first.title="Death Note";first.author="A";first.score=1;first.series=true;out.add(first);
+        Catalog.Book next=new Catalog.Book();next.title="Death Note";next.author="B";next.score=1;next.series=true;out.add(next);
+        BatchLookup.apply(item,out);
+        assertSame(out,item.alternatives);assertEquals("",item.title.author);
+        BatchLookup.apply(item,null);assertEquals("",item.title.author);
+        out.books.remove(1);BatchLookup.apply(item,out);
+        assertEquals("A",item.title.author);assertEquals(Shelf.BLACK,item.title.edition);
+        assertEquals("1–2",item.title.volumes);
+    }
+    @Test public void missingNumbersAndSmallTextNeedReview(){
+        List<Suggestion> rows=suggest(Arrays.asList(spine("Death Note Black Edition III",0,95),
+            spine("Death Note",1,96),spine("Dune",2,94),
+            new Line("Frank Herbert",93,new Rect(179,580,207,803))));
+        assertEquals("3",rows.get(0).title.volumes);
+        assertTrue(rows.get(1).needsVolumes);assertFalse(rows.get(1).checked);
+        assertTrue(rows.get(2).checked);assertFalse(rows.get(3).checked);
+    }
+}

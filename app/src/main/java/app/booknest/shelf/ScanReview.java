@@ -1,0 +1,298 @@
+package app.booknest.shelf;
+
+import android.content.Context;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import static android.view.ViewGroup.LayoutParams.*;
+import static app.booknest.shelf.Art.*;
+import static app.booknest.shelf.Shelf.Title;
+import static app.booknest.shelf.SpineReader.Suggestion;
+
+/** Temporary import. No changes to the collection until the final Save. */
+final class ScanReview {
+    List<Suggestion> rows;
+    int position=-1,scroll;
+    private CompletableFuture<List<Suggestion>> reading;
+    private volatile boolean cancelled;
+    private BatchLookup lookup;
+
+    static ScanReview start(Context context,Uri uri,boolean capture){
+        ScanReview review=new ScanReview();
+        // Claim this capture before dispatch, so a cancelled scan cannot delete the next one.
+        java.io.File temp=new java.io.File(context.getCacheDir(),"shelf-"+UUID.randomUUID()+".jpg");
+        if(capture&&!new java.io.File(context.getCacheDir(),SharedFiles.CAMERA).renameTo(temp)){
+            review.reading=new CompletableFuture<>();
+            review.reading.completeExceptionally(new java.io.IOException());return review;
+        }
+        review.reading=CompletableFuture.supplyAsync(()->{
+            try{return ShelfOcr.read(context,capture?Uri.fromFile(temp):uri,()->review.cancelled);}
+            catch(Exception|OutOfMemoryError ex){throw new CompletionException(ex);}
+            finally{if(capture)temp.delete();}
+        },MainActivity.TASKS);
+        return review;
+    }
+
+    private void pending(MainActivity a){
+        LinearLayout content=a.column();
+        content.setGravity(Gravity.CENTER);
+        a.add(content,new ProgressBar(a),56,56,0);
+        a.add(content,a.text("Reading spines…",25,INK,SERIF),WRAP_CONTENT,WRAP_CONTENT,20);
+        a.add(content,a.caption("Checking both directions on this device."),WRAP_CONTENT,WRAP_CONTENT,10);
+        a.add(content,a.button("Cancel",false,0,()->cancel(a)),WRAP_CONTENT,WRAP_CONTENT,20);
+        a.add(a.body,content,MATCH_PARENT,0,0);
+        reading.whenComplete((result,error)->a.runOnUiThread(()->{
+            if(a.isFinishing()||a.isDestroyed()||a.scan!=this)return;
+            if(error!=null){
+                a.home();
+                a.message("Couldn’t read this photo","Try a closer photo of fewer books in good light.");
+                return;
+            }
+            prepare(result,a.db.all());
+            reading=null;
+            show(a);
+        }));
+    }
+
+    static boolean sameName(Title t,Title old){
+        return t.nameKey().equals(old.nameKey());
+    }
+
+    void prepare(List<Suggestion> items,List<Title> library){
+        rows=new ArrayList<>(items);
+        for(Suggestion row:rows){
+            Title t=row.title;
+            List<Title> possible=new ArrayList<>();
+            for(Title old:library)if(sameName(t,old))possible.add(old);
+            if(possible.isEmpty())continue;
+            if(possible.size()!=1){row.uncertain=true;row.checked=false;continue;}
+            Title old=possible.get(0);
+            if(t.manga()!=old.manga()){
+                row.uncertain=true;row.checked=false;
+                if(!old.manga())continue;
+                row.needsVolumes=true;
+            }
+            if(t.edition.isEmpty()&&!old.edition.isEmpty()){
+                t.edition=old.edition;
+                row.uncertain=true;row.checked=false;
+            }
+            if(t.edition.equals(old.edition)){
+                t.name=old.name;t.language=old.language;
+            }
+        }
+    }
+
+    static final class Change {
+        Title existing;
+        String note="",combined="";
+        boolean blocked;
+        Change block(String why){blocked=true;note=why;return this;}
+    }
+
+    static Change check(Title t,List<Title> library){
+        Change change=new Change();
+        if(t.name.isEmpty())return change.block("Enter a title");
+        if(!t.manga()&&Shelf.paired(t.edition))return change.block("Tap to enter physical book numbers");
+        BitSet volumes=null;
+        if(t.manga())try{volumes=Shelf.physical(t.volumes,t.edition);}
+        catch(IllegalArgumentException ex){return change.block("Check the volume numbers");}
+        for(Title old:library){
+            boolean sameEdition=sameName(t,old)&&t.manga()==old.manga()&&t.edition.equalsIgnoreCase(old.edition);
+            if(Catalog.equivalent(t.isbn,old.isbn)&&(!sameEdition||!t.language.equalsIgnoreCase(old.language)))
+                return change.block("ISBN already on your shelf");
+            if(!sameEdition)continue;
+            if(!t.language.equalsIgnoreCase(old.language)){
+                if(!t.language.isEmpty()&&!old.language.isEmpty())continue;
+                return change.block("Check language against your shelf");
+            }
+            if(!t.manga())return change.block("Already on your shelf");
+            if(change.existing!=null)return change.block("Multiple matches • edit on your shelf");
+            change.existing=old;
+            BitSet owned=Shelf.parse(old.volumes);
+            volumes.andNot(owned);
+            if(volumes.isEmpty())return change.block("Already on your shelf");
+            change.note="Add "+(Shelf.paired(old.edition)?"books ":"vol. ")+Shelf.compact(volumes)+" to your series";
+            owned.or(volumes);change.combined=Shelf.compact(owned);
+            if(change.combined.length()>2000)return change.block("Volume list is too long");
+        }
+        return change;
+    }
+
+    void edit(MainActivity a,int index){
+        position=index;
+        Title t=new Title();
+        if(index<rows.size()){
+            t=rows.get(index).title;
+            if(rows.get(index).needsVolumes){
+                Title copy=new Title();copy.name=t.name;copy.language=t.language;copy.edition=t.edition;
+                copy.volumes="1";t=copy;
+            }
+        }
+        a.edit(t,null);
+        if(index<rows.size()){
+            a.image=rows.get(index).cover;
+            a.updateCover();
+            if(rows.get(index).needsVolumes)a.volumes.setText("");
+            if(rows.get(index).alternatives!=null)a.lookupPanel.reviewMatches(rows.get(index).alternatives);
+            a.initial=a.draft();
+        }
+    }
+
+    void done(MainActivity a,Title t,byte[] image){
+        Suggestion item=new Suggestion(t,false);
+        item.cover=image;
+        if(position==rows.size())rows.add(item);
+        else rows.set(position,item);
+        show(a);
+    }
+
+    void show(MainActivity a){
+        a.reset();position=-1;a.editing=false;a.grid=null;
+        if(rows==null){pending(a);return;}
+        if(lookup!=null){
+            if(lookup.finished())lookup=null;
+            else{lookup.show(a,this);return;}
+        }
+        List<Title> library=a.db.all();
+        LinearLayout bar=a.row();
+        a.add(bar,a.action(R.drawable.back,"Cancel scan",()->cancel(a)),48,48,0);
+        a.add(bar,a.text("Review scan",22,INK,SERIF),0,WRAP_CONTENT,0);
+        TextView save=a.button("",true,0,()->save(a));
+        a.add(bar,save,WRAP_CONTENT,WRAP_CONTENT,0);
+        a.add(a.body,bar,MATCH_PARENT,62,0);
+        ScrollView scrollView=new ScrollView(a);
+        LinearLayout list=a.column();list.setPadding(0,a.dp(4),0,a.dp(24));
+        scrollView.addView(list);a.add(a.body,scrollView,MATCH_PARENT,0,0);
+        if(rows.isEmpty()){
+            a.add(list,a.text("No clear titles found",23,INK,SERIF),MATCH_PARENT,WRAP_CONTENT,20);
+            a.add(list,a.caption("Move closer and keep one row in the frame. Avoid glare on shiny covers."),MATCH_PARENT,WRAP_CONTENT,9);
+            a.add(list,a.button("Try another photo",true,R.drawable.camera,()->{a.home();a.scanShelf();}),MATCH_PARENT,WRAP_CONTENT,22);
+        }else{
+            a.add(list,a.caption("Tick the titles you own. Tap a title to fix the text, set volumes or look up a cover."),MATCH_PARENT,WRAP_CONTENT,6);
+            LinearLayout actions=a.row();
+            a.add(actions,a.button("Language",false,0,()->{
+                String[] choices={"English","German","Not set"};
+                a.dialog("Language for new titles").setItems(choices,(d,i)->{
+                    for(Suggestion entry:rows){
+                        boolean existing=false;
+                        for(Title old:library)if(sameName(old,entry.title)){existing=true;break;}
+                        if(!existing)entry.title.language=i<2?choices[i]:"";
+                    }
+                    show(a);
+                }).show();
+            }),0,WRAP_CONTENT,0);
+            a.gap(actions,8);
+            a.add(actions,a.button("Find details",false,R.drawable.search,()->{
+                BatchLookup batch=new BatchLookup(rows,library);
+                if(batch.finished()){a.toast("Select new titles without details first.");return;}
+                a.dialog("Find details online?").setMessage("Search for "+batch.size()+" selected title"+(batch.size()==1?"":"s")+" using MangaDex, Open Library and Google Books. The photo stays on this device. You can review matches before saving.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Search",(d,i)->{lookup=batch;show(a);}).show();
+            }),0,WRAP_CONTENT,0);
+            a.add(list,actions,MATCH_PARENT,WRAP_CONTENT,12);
+        }
+        for(int i=0;i<rows.size();i++){
+            int index=i;
+            Suggestion row=rows.get(i);
+            Title t=row.title;
+            Change change=check(t,library);
+            if(row.needsVolumes)change.block("Tap to enter book numbers");
+            if(change.blocked)row.checked=false;
+            LinearLayout card=a.row();
+            card.setBackground(a.bg(MainActivity.WHITE,16,MainActivity.LINE));
+            CheckBox tick=new CheckBox(a);
+            tick.setContentDescription("Include "+t.name);
+            tick.setChecked(row.checked);tick.setEnabled(!change.blocked);
+            tick.setOnCheckedChangeListener((btn,on)->{row.checked=on;count(save);});
+            a.add(card,tick,48,55,0);
+            if(row.cover!=null){
+                Cover cover=new Cover(a);
+                cover.bind(t.name,a.bitmap(row.cover));
+                a.add(card,cover,40,58,0);a.gap(card,8);
+            }
+            LinearLayout info=a.column();
+            info.setPadding(0,a.dp(13),0,a.dp(13));
+            a.add(info,a.text(t.name,17,INK,HEAD),MATCH_PARENT,WRAP_CONTENT,0);
+            if(!t.author.isEmpty())a.add(info,a.caption(t.author),MATCH_PARENT,WRAP_CONTENT,3);
+            String summary;
+            try{summary=row.needsVolumes?"Manga":t.label();}
+            catch(IllegalArgumentException ex){summary="Books "+t.volumes;}
+            if(!t.printing().isEmpty())summary+=" · "+t.printing();
+            a.add(info,a.caption(summary),MATCH_PARENT,WRAP_CONTENT,4);
+            String note=change.note.isEmpty()?row.lookupNote:change.note;
+            if(note.isEmpty()&&row.uncertain)note="Check this match";
+            if(!note.isEmpty())a.add(info,a.text(note,13,change.blocked?MUTED:row.uncertain?0xFF90451B:GREEN,HEAD),MATCH_PARENT,WRAP_CONTENT,6);
+            a.add(card,info,0,WRAP_CONTENT,0);
+            Runnable open=()->{scroll=scrollView.getScrollY();edit(a,index);};
+            info.setOnClickListener(v->open.run());
+            ImageView arrow=a.action(R.drawable.chevron,"Edit "+t.name,open);
+            arrow.setRotation(-90);a.add(card,arrow,44,48,0);
+            a.add(list,card,MATCH_PARENT,WRAP_CONTENT,10);
+        }
+        a.add(list,a.button("Add a missed title",false,R.drawable.plus,()->{scroll=scrollView.getScrollY();edit(a,rows.size());}),MATCH_PARENT,WRAP_CONTENT,14);
+        if(rows.size()>0)a.add(list,a.caption("Scanning stays on this device. Existing series keep their details. Only new volumes are added."),MATCH_PARENT,WRAP_CONTENT,12);
+        count(save);a.root.requestFocus();scrollView.post(()->scrollView.scrollTo(0,scroll));
+    }
+
+    private void count(TextView save){
+        int count=0;
+        for(Suggestion row:rows)if(row.checked)count++;
+        save.setEnabled(count>0);save.setAlpha(count>0?1f:.45f);save.setText("Save "+count);
+    }
+
+    void cancel(MainActivity a){
+        if(rows==null){cancelled=true;a.home();return;}
+        if(lookup!=null){lookup.stop();lookup=null;show(a);return;}
+        if(rows.isEmpty()){a.home();return;}
+        a.dialog("Discard this scan?").setMessage("Nothing from this scan has been saved.")
+            .setNegativeButton("Keep reviewing",null).setPositiveButton("Discard",(d,i)->a.home()).show();
+    }
+
+    void save(MainActivity a){
+        List<Suggestion> selected=new ArrayList<>();
+        for(Suggestion row:rows)if(row.checked){
+            for(Suggestion other:selected){
+                Title t=row.title,u=other.title;
+                if((sameName(t,u)&&t.manga()==u.manga()&&t.language.equalsIgnoreCase(u.language)&&t.edition.equalsIgnoreCase(u.edition))
+                    ||Catalog.equivalent(t.isbn,u.isbn)){
+                    a.message("Two entries match","Check “"+t.name+"” and combine its volumes in one entry or untick a duplicate.");
+                    return;
+                }
+            }
+            selected.add(row);
+        }
+        if(selected.isEmpty())return;
+        try{apply(a.db,selected);}
+        catch(Exception ex){a.message("Couldn’t save scan","Your shelf is unchanged. Check the entries and available storage.");return;}
+        a.search="";a.filter=0;a.scrollPos=0;a.home();
+        a.toast(selected.size()==1?"Saved 1 title":"Saved "+selected.size()+" titles");
+    }
+
+    static void apply(Shelf shelf,List<Suggestion> entries){
+        SQLiteDatabase db=shelf.getWritableDatabase();
+        db.beginTransaction();
+        try{
+            List<Title> library=shelf.all();
+            for(Suggestion row:entries){
+                Change change=check(row.title,library);
+                if(change.blocked)throw new IllegalArgumentException();
+                if(change.existing==null){
+                    row.title.id=0;
+                    shelf.save(row.title,row.cover);
+                    // A rolled-back insert must never turn a staged item into an existing record.
+                    row.title.id=0;
+                    library.add(row.title);
+                }else{
+                    change.existing.volumes=change.combined;
+                    android.content.ContentValues update=new android.content.ContentValues();
+                    update.put("volumes",change.combined);
+                    if(db.update("titles",update,"id=?",new String[]{Long.toString(change.existing.id)})!=1)
+                        throw new IllegalStateException();
+                }
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+}

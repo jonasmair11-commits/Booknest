@@ -11,7 +11,7 @@ import static app.booknest.shelf.Art.*;
 import static app.booknest.shelf.MainActivity.value;
 
 final class LookupPanel {
-    private static final ExecutorService WORKERS=Executors.newFixedThreadPool(2);
+    static final ExecutorService WORKERS=Executors.newFixedThreadPool(2);
     private final MainActivity a;
     private final LinearLayout panel;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -102,6 +102,7 @@ final class LookupPanel {
         if(a.name.hasFocus())scrollHere();
         list(results,false);
     }
+    void reviewMatches(Catalog.Results results){list(results,false);}
     private void list(Catalog.Results results,boolean expanded){
         stop();
         int token=generation;

@@ -57,7 +57,7 @@ final class Catalog {
             if(url.startsWith(OPEN+"/"))throttle();
             HttpURLConnection conn=(HttpURLConnection)new URL(url).openConnection();
             conn.setConnectTimeout(4000);conn.setReadTimeout(5500);
-            conn.setRequestProperty("User-Agent","Booknest/1.2 (Android personal collection)");
+            conn.setRequestProperty("User-Agent","Booknest/1.3 (Android personal collection)");
             try{
                 int status=conn.getResponseCode();
                 if(status!=200)throw new HttpError(status);

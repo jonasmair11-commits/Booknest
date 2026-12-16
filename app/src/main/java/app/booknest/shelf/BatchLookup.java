@@ -1,0 +1,87 @@
+package app.booknest.shelf;
+
+import android.view.Gravity;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import static android.view.ViewGroup.LayoutParams.*;
+import static app.booknest.shelf.Art.*;
+import static app.booknest.shelf.SpineReader.Suggestion;
+
+/** Optional, sequential catalogue requests for titles the reader explicitly selected. */
+final class BatchLookup {
+    private final List<Suggestion> queue=new ArrayList<>();
+    private int index;
+    private CompletableFuture<Catalog.Results> request;
+    private Future<?> worker;
+    private boolean stopped;
+
+    BatchLookup(List<Suggestion> rows,List<Shelf.Title> library){
+        for(Suggestion row:rows){
+            Shelf.Title t=row.title;
+            if(!row.checked||row.needsVolumes||row.cover!=null||!t.author.isEmpty()
+                ||!t.isbn.isEmpty()||!t.synopsis.isEmpty())continue;
+            ScanReview.Change change=ScanReview.check(t,library);
+            if(!change.blocked&&change.existing==null)queue.add(row);
+        }
+    }
+
+    boolean finished(){return index==queue.size();}
+    int size(){return queue.size();}
+    void stop(){
+        stopped=true;
+        if(worker!=null)worker.cancel(true);
+    }
+
+    static Catalog.Results search(Catalog catalog,String name,boolean manga){
+        Catalog.Results results=manga?catalog.searchManga(name):catalog.search(name,false);
+        if(results.certain()&&results.books.get(0).series==manga)
+            catalog.complete(results.books.get(0));
+        return results;
+    }
+
+    static void apply(Suggestion row,Catalog.Results results){
+        row.alternatives=null;
+        if(results==null||results.books.isEmpty()){
+            row.lookupNote=results==null||results.failed?"Search unavailable":"No close match";
+        }else if(!results.certain()||results.books.get(0).series!=row.title.manga()){
+            row.alternatives=results;
+            row.lookupNote="Tap to choose a match";
+        }else{
+            Catalog.Book book=results.books.get(0);
+            Shelf.Title t=row.title;
+            t.name=book.title;t.author=book.author;t.synopsis=book.description;
+            if(!book.series)t.isbn=book.isbn;
+            row.cover=book.image;
+            row.lookupNote=book.source();
+        }
+    }
+
+    void show(MainActivity a,ScanReview review){
+        Suggestion row=queue.get(index);
+        LinearLayout box=a.column();box.setGravity(Gravity.CENTER);
+        a.add(box,new ProgressBar(a),56,56,0);
+        a.add(box,a.text("Finding details · "+(index+1)+" of "+size(),21,INK,SERIF),WRAP_CONTENT,WRAP_CONTENT,18);
+        a.add(box,a.caption(row.title.name),WRAP_CONTENT,WRAP_CONTENT,9);
+        a.add(box,a.button("Stop and review",false,0,()->review.cancel(a)),WRAP_CONTENT,WRAP_CONTENT,20);
+        a.add(a.body,box,MATCH_PARENT,0,0);
+        if(request==null){
+            Catalog catalog=a.catalog;
+            String name=row.title.name;
+            boolean manga=row.title.manga();
+            CompletableFuture<Catalog.Results> result=new CompletableFuture<>();
+            request=result;
+            worker=LookupPanel.WORKERS.submit(()->{
+                try{result.complete(search(catalog,name,manga));}
+                catch(RuntimeException failure){result.completeExceptionally(failure);}
+            });
+        }
+        CompletableFuture<Catalog.Results> active=request;
+        active.whenComplete((results,error)->a.runOnUiThread(()->{
+            if(stopped||a.isFinishing()||a.isDestroyed()||a.scan!=review||request!=active)return;
+            apply(row,results);
+            request=null;index++;
+            review.show(a);
+        }));
+    }
+}

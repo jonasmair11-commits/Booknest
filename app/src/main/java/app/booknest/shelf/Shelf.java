@@ -12,16 +12,70 @@ import java.text.DateFormat;
 final class Shelf extends SQLiteOpenHelper {
     static final String[] STATES = {"Unread","Reading","Finished"};
 
+    static final String BLACK="Black Edition", DOUBLE="2-in-1";
+    private static final String DEATH_NOTE="(deathnote|デスノート|desunoto)(blackedition)?((vol|band|volume)?[0-9]+)?";
+    static boolean deathNote(String name){
+        return TitleMatch.normalize(name).replace(" ","").matches(DEATH_NOTE);
+    }
+
+    static boolean paired(String edition){return BLACK.equals(edition)||DOUBLE.equals(edition);}
+
+    static BitSet physical(String numbers,String edition){
+        BitSet set=parse(numbers);
+        if(paired(edition)&&set.get(0))throw new IllegalArgumentException();
+        if(BLACK.equals(edition)&&set.length()>7)throw new IllegalArgumentException();
+        return set;
+    }
+    static String originals(BitSet books){
+        BitSet originals=new BitSet();
+        for(int i=books.nextSetBit(1);i>=0;i=books.nextSetBit(i+1))
+            originals.set(2*i-1,2*i+1);
+        return compact(originals);
+    }
+
     static class Title {
         long id;
-        String name="",author="",volumes="",isbn="",synopsis="";
+        String name="",author="",volumes="",isbn="",synopsis="",language="",edition="";
         int status;
+        // A shelf scan compares many candidates against each saved title.
+        private String cachedName,cachedKey;
+        String nameKey(){
+            if(!name.equals(cachedName)){
+                cachedName=name;
+                cachedKey=TitleMatch.normalize(name).replace(" ","");
+                if(cachedKey.matches(DEATH_NOTE))cachedKey="deathnote";
+            }
+            return cachedKey;
+        }
         boolean manga() { return !volumes.isEmpty(); }
         String kind() { return manga() ? "Manga" : "Book"; }
-        String label() { return manga() ? "Vol. "+volumes : "Book"; }
+        String printing(){
+            return language+(edition.isEmpty()?"":(language.isEmpty()?"":" · ")+edition);
+        }
+        String label(){
+            if(!manga())return "Book";
+            if(!paired(edition))return "Vol. "+volumes;
+            BitSet books=physical(volumes,edition);
+            return (books.cardinality()==1?"Book ":"Books ")+volumes+" · Original vol. "+originals(books);
+        }
+        String details(){
+            return (printing().isEmpty()?"":printing()+" · ")+label()+" · "+STATES[status];
+        }
+        boolean duplicateOf(Title other){
+            if(Catalog.equivalent(isbn,other.isbn))return true;
+            return name.equalsIgnoreCase(other.name)&&manga()==other.manga()
+                &&language.equalsIgnoreCase(other.language)&&edition.equals(other.edition);
+        }
+        boolean matches(String query){
+            if(query.isEmpty())return true;
+            String alias=language.equals("German")?"Deutsch":language.equals("English")?"Englisch":"";
+            String haystack=(name+" "+author+" "+isbn+" "+printing()+" "+alias+" "+nameKey()).toLowerCase(Locale.ROOT);
+            for(String token:query.split("\\s+"))if(!haystack.contains(token))return false;
+            return true;
+        }
         int count() { return manga() ? parse(volumes).cardinality() : 1; }
         String description() {
-            return name+(author.isEmpty()?"":" — "+author)+" · "+label()+" · "+STATES[status];
+            return name+(author.isEmpty()?"":" — "+author)+" · "+details();
         }
     }
 
@@ -57,20 +111,25 @@ final class Shelf extends SQLiteOpenHelper {
         return text.toString();
     }
 
-    Shelf(Context c){super(c.getApplicationContext(),"shelf.db",null,2);}
+    Shelf(Context c){super(c.getApplicationContext(),"shelf.db",null,3);}
     public void onCreate(SQLiteDatabase db){
-        db.execSQL("CREATE TABLE titles(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,author TEXT,volumes TEXT,isbn TEXT,status INTEGER,cover BLOB,synopsis TEXT NOT NULL DEFAULT '')");
+        db.execSQL("CREATE TABLE titles(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,author TEXT,volumes TEXT,isbn TEXT,status INTEGER,cover BLOB,synopsis TEXT NOT NULL DEFAULT '',language TEXT NOT NULL DEFAULT '',edition TEXT NOT NULL DEFAULT '')");
     }
     public void onUpgrade(SQLiteDatabase db,int before,int after){
         if(before<2) db.execSQL("ALTER TABLE titles ADD COLUMN synopsis TEXT NOT NULL DEFAULT ''");
+        if(before<3){
+            db.execSQL("ALTER TABLE titles ADD COLUMN language TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE titles ADD COLUMN edition TEXT NOT NULL DEFAULT ''");
+        }
     }
     List<Title> all() {
         List<Title> titles=new ArrayList<>();
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,author,volumes,isbn,status,synopsis FROM titles ORDER BY id DESC",null)){
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,author,volumes,isbn,status,synopsis,language,edition FROM titles ORDER BY id DESC",null)){
             while(c.moveToNext()){
                 Title t=new Title();
                 t.id=c.getLong(0);t.name=c.getString(1);t.author=c.getString(2);
                 t.volumes=c.getString(3);t.isbn=c.getString(4);t.status=c.getInt(5);t.synopsis=c.getString(6);
+                t.language=c.getString(7);t.edition=c.getString(8);
                 titles.add(t);
             }
         }
@@ -86,6 +145,7 @@ final class Shelf extends SQLiteOpenHelper {
         values.put("name",t.name);values.put("author",t.author);values.put("isbn",t.isbn);
         values.put("volumes",t.volumes);values.put("status",t.status);values.put("cover",image);
         values.put("synopsis",t.synopsis);
+        values.put("language",t.language);values.put("edition",t.edition);
         SQLiteDatabase db=getWritableDatabase();
         if(t.id==0) t.id=db.insertOrThrow("titles",null,values);
         else if(db.update("titles",values,"id=?",new String[]{Long.toString(t.id)})!=1)
@@ -101,7 +161,8 @@ final class Shelf extends SQLiteOpenHelper {
             Collections.reverse(titles);
             for(Title t:titles){
                 out.beginObject().name("title").value(t.name).name("author").value(t.author)
-                   .name("volumes").value(t.volumes).name("isbn").value(t.isbn).name("status").value(t.status).name("description").value(t.synopsis);
+                   .name("volumes").value(t.volumes).name("isbn").value(t.isbn).name("status").value(t.status).name("description").value(t.synopsis)
+                   .name("language").value(t.language).name("edition").value(t.edition);
                 byte[] image=cover(t.id);
                 if(image!=null) out.name("image").value(android.util.Base64.encodeToString(image,android.util.Base64.NO_WRAP));
                 out.endObject();
@@ -129,6 +190,8 @@ final class Shelf extends SQLiteOpenHelper {
                         case "status":t.status=in.nextInt();break;
                         case "isbn":t.isbn=in.nextString();break;
                         case "description":t.synopsis=in.nextString();break;
+                        case "language":t.language=in.nextString().trim();break;
+                        case "edition":t.edition=in.nextString();break;
                         case "image":
                             image=android.util.Base64.decode(in.nextString(),android.util.Base64.DEFAULT);
                             BitmapFactory.Options opts=new BitmapFactory.Options();
@@ -143,7 +206,10 @@ final class Shelf extends SQLiteOpenHelper {
                 in.endObject();
                 if(t.name.isEmpty()||t.name.length()>160||t.author.length()>160||t.volumes.length()>2000||
                    t.isbn.length()>20||t.synopsis.length()>12000||t.status<0||t.status>=STATES.length) throw new IOException();
-                if(t.manga()) t.volumes=compact(parse(t.volumes));
+                if(t.language.length()>40||t.language.contains("\n")||t.language.contains("\r"))throw new IOException();
+                if(t.edition.length()>40||t.edition.contains("\n")||t.edition.contains("\r")||
+                   (!t.manga()&&paired(t.edition)))throw new IOException();
+                if(t.manga()) t.volumes=compact(physical(t.volumes,t.edition));
                 save(t,image);count++;
             }
             in.endArray();in.endObject();

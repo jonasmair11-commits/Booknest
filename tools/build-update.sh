@@ -44,26 +44,42 @@ if [[ -n "${BOOKNEST_UNSIGNED_APK:-}" ]]; then
   # The normal Gradle release build can be passed in on a fresh machine.
   cp "$BOOKNEST_UNSIGNED_APK" "$tmp/unsigned.apk"
 else
-  # SDK-only build for the current Java app and its single ZXing dependency.
+  # SDK-only build for the current Java app with ZXing and the Android OCR engine.
   sdk="$work/tools/android-35/android.jar"
   zxing="$work/tools/core-3.5.3.jar"
   [[ -f $sdk && -f $zxing ]] || abort "Build :app:assembleRelease and set BOOKNEST_UNSIGNED_APK to its output."
   echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" | sha256sum --check
+  ocr="$work/tools/tesseract4android-4.9.0.aar"
+  if [[ ! -s $ocr ]]; then
+    ocr="$tmp/tesseract4android-4.9.0.aar"
+    curl -fsSL "https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/tesseract4android-4.9.0.aar" -o "$ocr"
+  fi
+  echo "bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a  $ocr" | sha256sum --check
+  unzip -p "$ocr" classes.jar > "$tmp/ocr.jar"
+  unzip -q "$ocr" 'jni/*' -d "$tmp"
+  mv "$tmp/jni" "$tmp/lib"
   src=app/src/main
   mkdir -p "$tmp"/{classes,gen,dex}
   sed 's/<manifest /<manifest package="app.booknest.shelf" /' "$src/AndroidManifest.xml" >"$tmp/AndroidManifest.xml"
   "$bt/aapt2" compile --dir "$src/res" -o "$tmp/res.zip"
-  "$bt/aapt2" link -I "$sdk" --manifest "$tmp/AndroidManifest.xml" -o "$tmp/unsigned.apk" --java "$tmp/gen" \
+  "$bt/aapt2" link -I "$sdk" -A "$src/assets" --manifest "$tmp/AndroidManifest.xml" -o "$tmp/unsigned.apk" --java "$tmp/gen" \
       --min-sdk-version 26 --target-sdk-version 35 --version-code "$code" --version-name "$name" "$tmp/res.zip"
   mapfile -d '' sources < <(find "$src/java" "$tmp/gen" -name '*.java' -print0)
   java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -source 8 -target 8 -bootclasspath "$sdk" \
-      -cp "$zxing:$bt/core-lambda-stubs.jar" -d "$tmp/classes" "${sources[@]}"
+      -cp "$tmp/ocr.jar:$zxing:$bt/core-lambda-stubs.jar" -d "$tmp/classes" "${sources[@]}"
   (cd "$tmp/classes"; zip -q -r ../app.jar .)
-  "$bt/d8" --min-api 26 --lib "$sdk" --release --output "$tmp/dex" "$tmp/app.jar" "$zxing"
+  "$bt/d8" --min-api 26 --lib "$sdk" --release --output "$tmp/dex" "$tmp/app.jar" "$zxing" "$tmp/ocr.jar"
+  (cd "$tmp"; zip -q -r unsigned.apk lib)
   (cd "$tmp/dex"; zip -q -j ../unsigned.apk classes*.dex)
 fi
+for model in eng deu; do
+  unzip -p "$tmp/unsigned.apk" "assets/tessdata/$model.traineddata" | cmp - "app/src/main/assets/tessdata/$model.traineddata"
+done
+for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+  unzip -tq "$tmp/unsigned.apk" "lib/$abi/libtesseract.so" > /dev/null
+done
 [[ $(version "$tmp/unsigned.apk") == "$code" ]] || abort "Incorrect package name or version code."
-"$bt/zipalign" -f 4 "$tmp/unsigned.apk" "$tmp/aligned.apk"
+"$bt/zipalign" -f -P 16 4 "$tmp/unsigned.apk" "$tmp/aligned.apk"
 "$bt/apksigner" sign --ks "$sign/booknest.jks" --ks-pass "file:$sign/pass" --v4-signing-enabled false \
     --out "$tmp/signed.apk" "$tmp/aligned.apk"
 verify "$tmp/signed.apk"
