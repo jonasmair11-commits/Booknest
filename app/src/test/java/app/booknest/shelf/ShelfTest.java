@@ -180,6 +180,68 @@ public class ShelfTest {
             assertTrue(backup.getStringExtra(Intent.EXTRA_TITLE).matches("Booknest - [0-9]{4}-[0-9]{2}-[0-9]{2} - [0-9]{2}-[0-9]{2}\\.json"));
         }finally{controller.pause().stop().destroy();}
     }
+    @Test public void missingFirstPersistsAndRespondsToFiltersAndEdits()throws Exception{
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        a=controller.get();
+        try{
+            Shelf.Title series=new Shelf.Title();series.name="The Expanse";series.parts="1–2, 4";
+            Shelf.Title manga=new Shelf.Title();manga.name="Monster";manga.volumes="1, 3";
+            Shelf.Title black=new Shelf.Title();black.name="Death Note";black.edition=Shelf.BLACK;black.volumes="1, 3";
+            Shelf.Title run=new Shelf.Title();run.name="Akira";run.volumes="4–6";
+            Shelf.Title book=new Shelf.Title();book.name="Dune";
+            for(Shelf.Title t:Arrays.asList(black,series,manga,run,book))a.db.save(t,null);
+            a.home();a.sortMenu();
+            ListView choices=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView();
+            int index=Arrays.asList(MainActivity.SORT).indexOf("Missing first");
+            assertTrue(index>=0);choices.performItemClick(null,index,index);
+            assertEquals("Death Note",a.shown.get(0).name);
+            controller.recreate();a=controller.get();
+            assertEquals(index,a.sort);
+            assertEquals("Dune",a.all.get(0).name);
+            String[] order={"Death Note","Monster","The Expanse","Akira","Dune"};
+            for(int i=0;i<order.length;i++)assertEquals(order[i],a.shown.get(i).name);
+            snap("missing-first");
+            a.filter=2;a.refresh();assertEquals(2,a.shown.size());
+            assertEquals("The Expanse",a.shown.get(0).name);
+            a.filter=1;a.refresh();assertEquals(3,a.shown.size());
+            a.query.setText("mOnStEr");assertEquals(1,a.shown.size());
+            a.edit(a.shown.get(0),null);a.volumes.setText("1-3");a.save();
+            assertEquals("The Expanse",a.shown.get(1).name);
+            assertEquals("Monster",a.shown.get(4).name);
+        }finally{controller.pause().stop().destroy();}
+    }
+
+    @Test public void sharingPutsGapsFirstEvenOnAFilteredAlphabeticalShelf()throws Exception{
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        a=controller.get();
+        try{
+            Shelf.Title manga=new Shelf.Title();manga.name="Monster";manga.volumes="1–2, 4–5";manga.author="Naoki Urasawa";
+            Shelf.Title book=new Shelf.Title();book.name="Dune";book.author="Frank Herbert";
+            Shelf.Title run=new Shelf.Title();run.name="Akira";run.volumes="4–6";run.author="Katsuhiro Otomo";
+            Shelf.Title parts=new Shelf.Title();parts.name="The Expanse";parts.parts="1–3, 5";parts.author="James S. A. Corey";
+            for(Shelf.Title t:Arrays.asList(manga,book,parts,run))a.db.save(t,null);
+            a.sort=1;a.home();a.query.setText("Akira");assertEquals(1,a.shown.size());
+            a.share();
+            org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,1,1);
+            Intent send=Shadows.shadowOf(a).getNextStartedActivity().getParcelableExtra(Intent.EXTRA_INTENT);
+            String text=send.getStringExtra(Intent.EXTRA_TEXT);
+            assertTrue(text.contains("Missing 3"));assertTrue(text.contains("Missing 4"));
+            assertTrue(text.indexOf("Monster")<text.indexOf("The Expanse"));
+            assertTrue(text.indexOf("The Expanse")<text.indexOf("Akira"));
+            assertTrue(text.indexOf("Akira")<text.indexOf("Dune"));
+            a.share();
+            org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+            CatalogTest.until(()->Shadows.shadowOf(a).peekNextStartedActivity()!=null);
+            Intent pdf=Shadows.shadowOf(a).getNextStartedActivity().getParcelableExtra(Intent.EXTRA_INTENT);
+            Uri uri=pdf.getParcelableExtra(Intent.EXTRA_STREAM);
+            Files.createDirectories(Paths.get("build"));
+            try(InputStream in=a.getContentResolver().openInputStream(uri)){
+                Files.copy(in,Paths.get("build/missing-first.pdf"),StandardCopyOption.REPLACE_EXISTING);
+            }
+            assertEquals("Akira",a.all.get(0).name);assertEquals(1,a.shown.size());
+            assertEquals(1,a.sort);
+        }finally{controller.pause().stop().destroy();}
+    }
     @Test public void paginationAndSharing()throws Exception{
         ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
         a=controller.get();

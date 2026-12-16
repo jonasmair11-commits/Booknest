@@ -26,7 +26,7 @@ import static app.booknest.shelf.Shelf.Title;
 public class MainActivity extends Activity {
     static final int PICK_COVER=10,SCAN=11,BACKUP=12,RESTORE=13,PICK_BARCODE=14,TAKE_SHELF=15,PICK_SHELF=16;
     static final int LINE=0xFFDCDFD4,WHITE=0xFFFFFFFF,RED=0xFFA63827;
-    static final String[] SORT={"Recently added","Title A–Z","Author A–Z","Reading first"};
+    static final String[] SORT={"Recently added","Title A–Z","Author A–Z","Reading first","Missing first"};
     static final ExecutorService TASKS=Executors.newSingleThreadExecutor();
     Shelf db;
     ScanReview scan;
@@ -274,6 +274,7 @@ public class MainActivity extends Activity {
         if(sort==1)shown.sort((a,b)->a.name.compareToIgnoreCase(b.name));
         if(sort==2)shown.sort((a,b)->a.author.compareToIgnoreCase(b.author));
         if(sort==3)shown.sort((a,b)->Integer.compare(a.status==1?-1:a.status,b.status==1?-1:b.status));
+        if(sort==4)shown=Shelf.missingFirst(shown);
         noMatch.setVisibility(shown.isEmpty()?View.VISIBLE:View.GONE);
         online.setText(filter==2?"Find books online":"Find manga online");
         online.setVisibility(shown.isEmpty()&&!q.isEmpty()?View.VISIBLE:View.GONE);
@@ -827,7 +828,7 @@ public class MainActivity extends Activity {
             }else if(i==1)pickBackup();
             else if(i==2)lookupSettings();
             else if(i==3)pasteList();
-            else dialog("Booknest 1.9").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
+            else dialog("Booknest 1.10").setMessage("Your shelf is stored on this device. Save a backup before uninstalling or switching phones.\n\n"+getString(R.string.credits))
                 .setPositiveButton("OK",null).setNeutralButton("License",(a,b)->{
                     try(Scanner notices=new Scanner(getResources().openRawResource(R.raw.ocr_notices),"UTF-8");
                         Scanner license=new Scanner(getResources().openRawResource(R.raw.zxing_license),"UTF-8")){
@@ -838,8 +839,7 @@ public class MainActivity extends Activity {
     }
     void share(){
         hideKeyboard();
-        List<Title> list=new ArrayList<>(all);list.sort((a,b)->a.name.compareToIgnoreCase(b.name));
-        String text=Shelf.asText(list);
+        List<Title> list=new ArrayList<>(all);
         String[] actions={"Send PDF with covers","Send text list","Copy list"};
         dialog("Share full shelf  ·  "+list.size()).setItems(actions,(d,i)->{
             if(i==0){
@@ -849,7 +849,10 @@ public class MainActivity extends Activity {
                          .putExtra(Intent.EXTRA_TITLE,file.getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     pdf.setClipData(ClipData.newRawUri(file.getName(),uri));send(pdf);
                 });
-            }else if(i==1){
+                return;
+            }
+            String text=Shelf.asText(list);
+            if(i==1){
                 if(text.length()>125000){toast("This list is long. Send a PDF instead.");return;}
                 send(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text));
             }else{

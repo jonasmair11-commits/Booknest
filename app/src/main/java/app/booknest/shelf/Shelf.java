@@ -125,6 +125,21 @@ final class Shelf extends SQLiteOpenHelper {
         }
         return out.toString();
     }
+    // Keep the original collection in insertion order. Check each title once,
+    // using the same physical numbers as the shelf and PDF badges.
+    static List<Title> missingFirst(List<Title> titles){
+        List<Title> ordered=new ArrayList<>(titles.size());
+        List<Title> rest=new ArrayList<>();
+        for(Title t:titles){
+            if(t.missingLabel().isEmpty())rest.add(t);
+            else ordered.add(t);
+        }
+        Comparator<Title> byName=(a,b)->a.name.compareToIgnoreCase(b.name);
+        ordered.sort(byName);
+        rest.sort(byName);
+        ordered.addAll(rest);
+        return ordered;
+    }
     static String stats(List<Title> titles) {
         long copies=0;
         for(Title t:titles) copies+=t.count();
@@ -133,7 +148,11 @@ final class Shelf extends SQLiteOpenHelper {
     static String date() {return DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date());}
     static String asText(List<Title> titles) {
         StringBuilder text=new StringBuilder("My collection · "+date()+"\n"+stats(titles)+"\n");
-        for(Title t:titles) text.append("\n• ").append(t.description());
+        for(Title t:missingFirst(titles)){
+            text.append("\n• ").append(t.description());
+            String gaps=t.missingLabel();
+            if(!gaps.isEmpty())text.append(" · ").append(gaps);
+        }
         return text.toString();
     }
 

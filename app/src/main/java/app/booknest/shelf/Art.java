@@ -162,7 +162,7 @@ final class Art {
             Canvas canvas=page(doc,number,stats,date);
             Paint rule=new Paint();rule.setColor(0xFFD8DFD5);
             Paint badge=new Paint(Paint.ANTI_ALIAS_FLAG);badge.setColor(GAP_PAPER);
-            for(Shelf.Title t:list){
+            for(Shelf.Title t:Shelf.missingFirst(list)){
                 StaticLayout[] lines=pdfLines(t);
                 int content=5*(lines.length-1);
                 for(StaticLayout line:lines)content+=line.getHeight();
